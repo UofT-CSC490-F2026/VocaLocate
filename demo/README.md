@@ -139,6 +139,64 @@ model present in the order `shared`, `metadata` (B), `retrieval` (A), `baseline`
 default, so a recipe folder opens on the shared model. The lake only holds the user's library
 index, so it can be a fresh folder.
 
+## Text search and the query agent
+
+You can also search the library by typing, with no imitation at all ("the whoosh when a sword
+swings past, no music"). This is the generative part of the project: a language model rewrites the
+request into the queries the two retrievers understand. Two pieces of course feedback shaped it:
+add a generative component, and do not be slower than a Spotlight bar. So **the LLM never blocks
+the first results**.
+
+**Two stages** (`textsearch.py`, `POST /api/text-search`, contract in `APP_CONTRACT.md`):
+
+1. *Instant* (every debounced keystroke). The raw text goes to two retrievers, and their rankings are
+   merged with Reciprocal Rank Fusion (RRF, k = 60). One retriever is BM25 over the tokens of each
+   file name and its two parent folders; SFX libraries are usually named descriptively. The other is
+   CLAP text-to-audio, using the library's cached CLAP audio embeddings. No LLM call is made here;
+   the request only starts planning the query in the background.
+2. *Refined* (sent automatically once the instant results are on screen). The query agent's plan
+   adds 2-4 CLAP-style captions, each its own ranking. Its file-name keywords, with synonyms and
+   onomatopoeia, are added to the BM25 query. Its negative terms enter as down-weighted lists
+   (weight -0.5). Everything is fused with RRF, and the UI swaps the refined results in place. It
+   also shows the plan ("Searched for: ..."), which the user can edit and re-run.
+
+**The query agent** (`query_agent.py`) asks the model for a JSON plan
+`{captions, keywords, negative, hint}` and constrains the output in one of three ways, depending on
+the backend:
+* JSON-schema `response_format` for OpenAI-compatible servers.
+* A forced tool call for Claude.
+* For the local model, the schema in the prompt plus one worked example, with the reply prefilled
+  with `{`.
+
+Every reply is validated against the schema and retried once with the error, and the plan is cached
+per query (LRU). Any error, or the hard timeout (`VOCALOCATE_LLM_TIMEOUT`, default 8 s), falls back to
+a deterministic **rules** plan: stopwords stripped, negations ("no music") turned into negative
+terms, and a small sound-synonym lexicon. A call that times out still finishes in the background
+and fills the cache.
+
+Backends are chosen by environment variables only; no host or key lives in the repo:
+
+| `VOCALOCATE_LLM_BACKEND` | what it uses | settings |
+|---|---|---|
+| `openai` (default if `VOCALOCATE_LLM_URL` is set) | any OpenAI-compatible `/v1/chat/completions`: Ollama, vLLM, LM Studio, llama.cpp | `VOCALOCATE_LLM_URL` (base URL ending in `/v1`), `VOCALOCATE_LLM_MODEL`, `VOCALOCATE_LLM_KEY` |
+| `anthropic` (default if `ANTHROPIC_API_KEY` is set) | Claude Messages API | `VOCALOCATE_ANTHROPIC_MODEL` (default `claude-haiku-5-5`) |
+| `local` | a Hugging Face instruct model run with transformers, loaded on first use | `VOCALOCATE_LOCAL_LLM` (default `Qwen/Qwen2.5-0.5B-Instruct`), `VOCALOCATE_LLM_DEVICE` (`cpu` default, `cuda`, `auto`) |
+| `rules` (default otherwise) | no model | none |
+
+Voice search uses the agent too. When the hint typed next to an imitation is a sentence (more than
+three words), `/api/search` with `hint_agent: true` replaces it with the plan's short `hint`. That is
+a cached LLM plan if one exists, else the rules rewrite, so the voice search never waits for a model
+either.
+
+*Agent or workflow?* Strictly, this is an LLM **workflow** rather than an autonomous agent. It makes
+one structured call per query: it does not choose tools, loop or observe results. The retrieval steps
+around it are fixed code. We keep the name "query agent" because that is the course feedback's word.
+Making it a true agent (letting the model see the first results and re-plan) is the obvious next
+step. It would cost one more LLM round trip, which the latency numbers below show is only
+affordable on a GPU.
+
+<!-- TEXT_AGENT_RESULTS -->
+
 ## Real data: Vocal Imitation Set, QVIM DEV and CAPTDURE
 
 The synthetic set is too small and too unlike real audio to settle the mining question (see Results).
