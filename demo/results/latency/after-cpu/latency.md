@@ -1,5 +1,7 @@
 Device cpu, 14 torch threads, 20 logical CPUs, git 4ffe9d1, model vimsketch-recipe-shared-492, real library 2,000 clips, 20 query recordings, 30 repeats, k=10.
 
+Libraries marked synthetic are the real library's vectors tiled and jittered (not real audio).
+
 | scenario | library | n | p50 ms | p95 ms | p99 ms | mean ms |
 |---|---|---|---|---|---|---|
 | cold voice | 2,000 | 1 | 33.2 | 33.2 | 33.2 | 33.2 |
@@ -9,15 +11,15 @@ Device cpu, 14 torch threads, 20 logical CPUs, git 4ffe9d1, model vimsketch-reci
 | repeated hint | 2,000 | 30 | 1.6 | 1.8 | 1.9 | 1.5 |
 | HTTP warm voice | 2,000 | 30 | 41.2 | 75.4 | 134.4 | 47.6 |
 | HTTP repeated hint | 2,000 | 30 | 11.5 | 21.2 | 24.6 | 12.4 |
-| voice, 1,000 clips | 1,000 | 10 | 0.8 | 0.9 | 1.0 | 0.8 |
-| new hint, 1,000 clips | 1,000 | 10 | 1.4 | 1.5 | 1.6 | 1.4 |
-| repeated hint, 1,000 clips | 1,000 | 10 | 1.0 | 1.2 | 1.3 | 1.0 |
-| voice, 10,000 clips | 10,000 | 10 | 1.9 | 9.3 | 13.7 | 3.1 |
-| new hint, 10,000 clips | 10,000 | 10 | 3.3 | 4.4 | 4.5 | 3.4 |
-| repeated hint, 10,000 clips | 10,000 | 10 | 2.0 | 2.8 | 2.9 | 2.1 |
-| voice, 100,000 clips | 100,000 | 10 | 12.3 | 13.6 | 13.9 | 12.5 |
-| new hint, 100,000 clips | 100,000 | 10 | 20.2 | 24.4 | 24.6 | 21.0 |
-| repeated hint, 100,000 clips | 100,000 | 10 | 13.6 | 16.9 | 18.4 | 13.9 |
+| voice, 1,000 clips | 1,000 (synthetic) | 10 | 0.8 | 0.9 | 1.0 | 0.8 |
+| new hint, 1,000 clips | 1,000 (synthetic) | 10 | 1.4 | 1.5 | 1.6 | 1.4 |
+| repeated hint, 1,000 clips | 1,000 (synthetic) | 10 | 1.0 | 1.2 | 1.3 | 1.0 |
+| voice, 10,000 clips | 10,000 (synthetic) | 10 | 1.9 | 9.3 | 13.7 | 3.1 |
+| new hint, 10,000 clips | 10,000 (synthetic) | 10 | 3.3 | 4.4 | 4.5 | 3.4 |
+| repeated hint, 10,000 clips | 10,000 (synthetic) | 10 | 2.0 | 2.8 | 2.9 | 2.1 |
+| voice, 100,000 clips | 100,000 (synthetic) | 10 | 12.3 | 13.6 | 13.9 | 12.5 |
+| new hint, 100,000 clips | 100,000 (synthetic) | 10 | 20.2 | 24.4 | 24.6 | 21.0 |
+| repeated hint, 100,000 clips | 100,000 (synthetic) | 10 | 13.6 | 16.9 | 18.4 | 13.9 |
 
 p50 ms per stage (`total` is the server-side search; `http_round_trip` adds the handler, JSON, base64 and the socket):
 

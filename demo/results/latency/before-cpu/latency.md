@@ -1,5 +1,7 @@
 Device cpu, 14 torch threads, 20 logical CPUs, git cda5d70, model vimsketch-recipe-shared-492, real library 2,000 clips, 20 query recordings, 30 repeats, k=10.
 
+Libraries marked synthetic are the real library's vectors tiled and jittered (not real audio).
+
 | scenario | library | n | p50 ms | p95 ms | p99 ms | mean ms |
 |---|---|---|---|---|---|---|
 | cold voice | 2,000 | 1 | 81.5 | 81.5 | 81.5 | 81.5 |
@@ -9,15 +11,15 @@ Device cpu, 14 torch threads, 20 logical CPUs, git cda5d70, model vimsketch-reci
 | repeated hint | 2,000 | 30 | 2.0 | 2.2 | 2.3 | 2.0 |
 | HTTP warm voice | 2,000 | 30 | 138.9 | 192.9 | 260.8 | 148.2 |
 | HTTP repeated hint | 2,000 | 30 | 10.0 | 29.5 | 34.0 | 12.4 |
-| voice, 1,000 clips | 1,000 | 10 | 1.3 | 1.5 | 1.5 | 1.3 |
-| new hint, 1,000 clips | 1,000 | 10 | 302.3 | 325.1 | 325.5 | 305.9 |
-| repeated hint, 1,000 clips | 1,000 | 10 | 1.5 | 171.6 | 282.7 | 32.4 |
-| voice, 10,000 clips | 10,000 | 10 | 5.6 | 5.9 | 6.0 | 5.4 |
-| new hint, 10,000 clips | 10,000 | 10 | 1602.0 | 1769.7 | 1845.6 | 1554.5 |
-| repeated hint, 10,000 clips | 10,000 | 10 | 5.8 | 900.6 | 1485.6 | 168.2 |
-| voice, 100,000 clips | 100,000 | 10 | 45.1 | 58.3 | 59.7 | 46.3 |
-| new hint, 100,000 clips | 100,000 | 10 | 9881.4 | 13961.2 | 14731.0 | 10665.7 |
-| repeated hint, 100,000 clips | 100,000 | 10 | 46.4 | 6836.4 | 11268.9 | 1281.0 |
+| voice, 1,000 clips | 1,000 (synthetic) | 10 | 1.3 | 1.5 | 1.5 | 1.3 |
+| new hint, 1,000 clips | 1,000 (synthetic) | 10 | 302.3 | 325.1 | 325.5 | 305.9 |
+| repeated hint, 1,000 clips | 1,000 (synthetic) | 10 | 1.5 | 171.6 | 282.7 | 32.4 |
+| voice, 10,000 clips | 10,000 (synthetic) | 10 | 5.6 | 5.9 | 6.0 | 5.4 |
+| new hint, 10,000 clips | 10,000 (synthetic) | 10 | 1602.0 | 1769.7 | 1845.6 | 1554.5 |
+| repeated hint, 10,000 clips | 10,000 (synthetic) | 10 | 5.8 | 900.6 | 1485.6 | 168.2 |
+| voice, 100,000 clips | 100,000 (synthetic) | 10 | 45.1 | 58.3 | 59.7 | 46.3 |
+| new hint, 100,000 clips | 100,000 (synthetic) | 10 | 9881.4 | 13961.2 | 14731.0 | 10665.7 |
+| repeated hint, 100,000 clips | 100,000 (synthetic) | 10 | 46.4 | 6836.4 | 11268.9 | 1281.0 |
 
 p50 ms per stage (`total` is the server-side search; `http_round_trip` adds the handler, JSON, base64 and the socket):
 

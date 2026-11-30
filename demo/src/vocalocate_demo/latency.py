@@ -324,10 +324,13 @@ def to_markdown(res: dict) -> str:
     lines = [f"Device {meta['device']}, {meta['torch_threads']} torch threads, {meta['cpu_count']} logical CPUs, "
              f"git {meta['git']}, model {meta['model_version']}, real library {meta['library_clips']:,} clips, "
              f"{meta['queries']} query recordings, {meta['repeats']} repeats, k={meta['k']}.", "",
+             "Libraries marked synthetic are the real library's vectors tiled and jittered (not real audio).", "",
              "| scenario | library | n | p50 ms | p95 ms | p99 ms | mean ms |", "|---|---|---|---|---|---|---|"]
+    synthetic = {int(n) for n in meta.get("synthetic", {})}
     for name, s in sc.items():
         t = s["stages"].get("http_round_trip", s["stages"]["total"])
-        lines.append(f"| {name} | {s['library_size']:,} | {t['n']} | {t['p50']:.1f} | {t['p95']:.1f} | "
+        size = f"{s['library_size']:,}" + (" (synthetic)" if s["library_size"] in synthetic else "")
+        lines.append(f"| {name} | {size} | {t['n']} | {t['p50']:.1f} | {t['p95']:.1f} | "
                      f"{t['p99']:.1f} | {t['mean']:.1f} |")
     stages = [k for k in (*STAGES, "http_round_trip") if any(k in s["stages"] for s in sc.values())]
     lines += ["", "p50 ms per stage (`total` is the server-side search; `http_round_trip` adds the handler, JSON, "

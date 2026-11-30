@@ -68,8 +68,9 @@ Existing routes keep their shapes (tests depend on them):
 - `POST /api/search` {"library", "model", "audio"(b64 wav) | "example", "text", "k"} → as before.
   `model` may be omitted → settings.model, falling back to the first available. A `text` hint with no
   CLAP loaded still returns 200 (voice-only ranking) plus `text_ignored` (reason string); so does a hint
-  on a library whose CLAP audio matrix is still being built in the background (index-time precompute,
-  `AppState.warm_text`), instead of holding the search until it finishes.
+  on a library whose CLAP audio matrix is not built yet while a CLAP matrix is being built in the
+  background (index-time precompute, `AppState.warm_text`, which runs after the index lock is released),
+  instead of holding the search until it finishes.
   Response: `library`, `model`, `model_label`, `text`, `alpha`, `searched`, `folders`, `reused`,
   `results` (each: `rank`, `score`, `id`, `path`, `name`, `project`, `voice_score`, `text_score` with a
   hint), `ms` (server-side total, 0.1 ms) and `timings`: server-side milliseconds per stage of this

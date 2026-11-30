@@ -195,7 +195,7 @@ searches, or 48 for the load rows.
 | Warm voice search, end to end over HTTP, 1 client: p95 < 150 ms | 193 ms | **75 ms** | yes |
 | Re-rank with a hint already used (typing back and forth), over HTTP: p95 < 50 ms | 30 ms | **21 ms** | yes |
 | A new hint (typing a new word, server side): p95 < 50 ms | 510 ms | **120 ms** (30.6 ms in an earlier AFTER run at `7f8a1f0` on a quieter machine, not in the committed results; 46 ms on the GPU) | CPU no, GPU yes |
-| First hint after a library is indexed: < 1 s | **411 s** | **140 ms** | yes |
+| First hint after a library is indexed: < 1 s | **411 s** | **140 ms** (once the background CLAP precompute has finished, 366-460 s on the CPU; a hint sent during it gets voice-only results with `text_ignored`) | yes |
 | Warm voice over HTTP with 4 concurrent clients: p95 < 150 ms | (not measured) | **104 ms** | yes |
 | Warm voice over HTTP with 8 concurrent clients: p95 < 150 ms | (not measured) | **187 ms** | no (CPU saturated) |
 
@@ -216,12 +216,12 @@ client-side round trips; GPU = `--device cuda`, run at `729a2b7`):
 | repeated hint | 2,000 | 2.0 / 2.2 | 1.6 / 1.8 | 1.1 / 1.6 |
 | HTTP warm voice | 2,000 | 138.9 / 192.9 | **41.2 / 75.4** | 93.7 / 139.8 |
 | HTTP repeated hint | 2,000 | 10.0 / 29.5 | 11.5 / 21.2 | 8.9 / 41.9 |
-| voice (query cached) | 1,000 | 1.3 / 1.5 | 0.8 / 0.9 | 0.8 / 0.8 |
-| new hint | 1,000 | 302.3 / 325.1 | 1.4 / 1.5 | 1.1 / 1.3 |
-| voice (query cached) | 10,000 | 5.6 / 5.9 | 1.9 / 9.3 | 1.6 / 1.7 |
-| new hint | 10,000 | 1,602 / 1,770 | 3.3 / 4.4 | 2.7 / 2.9 |
-| voice (query cached) | 100,000 | 45.1 / 58.3 | **12.3 / 13.6** | 9.1 / 10.5 |
-| new hint | 100,000 | 9,881 / 13,961 | **20.2 / 24.4** | 15.9 / 17.7 |
+| voice (query cached) | 1,000 (synthetic) | 1.3 / 1.5 | 0.8 / 0.9 | 0.8 / 0.8 |
+| new hint | 1,000 (synthetic) | 302.3 / 325.1 | 1.4 / 1.5 | 1.1 / 1.3 |
+| voice (query cached) | 10,000 (synthetic) | 5.6 / 5.9 | 1.9 / 9.3 | 1.6 / 1.7 |
+| new hint | 10,000 (synthetic) | 1,602 / 1,770 | 3.3 / 4.4 | 2.7 / 2.9 |
+| voice (query cached) | 100,000 (synthetic) | 45.1 / 58.3 | **12.3 / 13.6** | 9.1 / 10.5 |
+| new hint | 100,000 (synthetic) | 9,881 / 13,961 | **20.2 / 24.4** | 15.9 / 17.7 |
 
 * **Synthetic sizes.** At those sizes the recording's embedding is cached, so the rows time
   ranking and the text path. Their new hints reuse a cached text embedding (the hint strings
@@ -259,7 +259,9 @@ p95 roughly doubles. A desktop app serves one person, so the 1-client row is the
 
 **What changed** (each is measured above):
 1. **CLAP audio embeddings at index time** (`AppState.warm_text`). Each library's CLAP matrix is
-   built after indexing and again once CLAP loads, not on the first hint. It runs in the background
+   built after indexing (after the indexing lock is released, so other libraries keep indexing, and
+   abandoned if the library is deleted or re-indexed meanwhile) and again once CLAP loads, not on the
+   first hint. It runs in the background
    (CPU 366-460 s for 2,000 clips, GPU 255 s). Decoding and resampling the files to 48 kHz on the CPU
    limits the GPU here. A hint sent during the build gets voice-only results with `text_ignored`
    instead of waiting minutes.
@@ -293,7 +295,7 @@ p95 roughly doubles. A desktop app serves one person, so the 1-client row is the
   separately on all 969 QVIM DEV test queries: MRR 0.2825 for both, min cosine 1.000000 and the
   same top-10 for every query
   ([`app_export_gate.json`](results/latency/query_encoder/app_export_gate.json)). The app exports the tower once per
-  model version, checks it against PyTorch at load and falls back to PyTorch if anything fails. It
+  model (its version and weights), checks it against PyTorch at load and falls back to PyTorch if anything fails. It
   is CPU only and optional (`pip install onnxruntime`; `VOCALOCATE_ORT=0` turns it off).
 * **int8.** MobileNet's Linear layers are its squeeze-excitation gates, so quantising them moved
   44% of top-10 lists even though MRR stayed the same. ONNX Runtime int8 needs the `onnx` package,
