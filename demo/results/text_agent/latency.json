@@ -1,0 +1,49 @@
+{
+ "n_queries": 30,
+ "plan": {
+  "rules": {
+   "p50_ms": 0.011099999937869143,
+   "p95_ms": 0.025414999709028017,
+   "mean_ms": 0.012590000157312412
+  },
+  "qwen0.5b-cuda": {
+   "p50_ms": 2056.1610000004293,
+   "p95_ms": 3096.4530399999603,
+   "mean_ms": 2310.209561666549,
+   "load_s": 9.5
+  },
+  "qwen1.5b-cuda": {
+   "p50_ms": 2374.210250000033,
+   "p95_ms": 3691.8506299999517,
+   "mean_ms": 2483.247108333368,
+   "load_s": 3.5
+  },
+  "qwen3b-cuda": {
+   "p50_ms": 4587.318550000418,
+   "p95_ms": 5714.320060000227,
+   "mean_ms": 4577.085800000047,
+   "load_s": 6.4
+  },
+  "qwen0.5b-cpu": {
+   "p50_ms": 6273.4521499996845,
+   "p95_ms": 9103.64988500005,
+   "mean_ms": 6212.743875000039,
+   "load_s": 2.4
+  },
+  "qwen1.5b-cpu": {
+   "p50_ms": 13923.334200000681,
+   "p95_ms": 19428.92991499984,
+   "mean_ms": 13971.298413333534,
+   "load_s": 3.0
+  }
+ },
+ "end_to_end": {
+  "library_clips": 1044,
+  "clap_device": "cpu",
+  "stage1_p50_ms": 28.78134999991744,
+  "stage1_p95_ms": 39.18672500021784,
+  "refine_retrieval_p50_ms": 29.917449999629753,
+  "refine_retrieval_p95_ms": 41.97082500122633,
+  "note": "refined end to end = plan latency of the backend + refine retrieval (captions embedded in one batch)"
+ }
+}

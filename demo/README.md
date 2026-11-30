@@ -232,30 +232,67 @@ On all 4,902 CAPTDURE captions, the raw row reproduces `runs_real/bench_text_cap
 rules-plan search is +0.005 [+0.002, +0.009] with class R@1 0.454 -> 0.525. Both gains are small, but
 their intervals exclude zero.
 
+Two caveats on these numbers:
+* **ESC-50 may be partly in CLAP's training data.** ESC-50 clips come from Freesound, which is in
+  LAION-Audio-630K (see `text.py`). The absolute ESC-50 numbers may therefore be optimistic. The
+  paired comparisons between query rewrites over the same clips still hold.
+* **The rules lexicon contains some CAPTDURE class words** (keyboard, clock, door, knock). The
+  refined rules row is therefore partly a fit of the lexicon to this benchmark, so the hybrid claim
+  below rests on stage 1, which uses no lexicon.
+
 What this says, honestly:
 * **The LLM rewrite does not improve retrieval on these benchmarks; on ESC-50 it hurts.** A clean
-  class label such as "dog" is already the ideal CLAP query. Replacing it with paraphrases ("a woof
-  from a canine") moves away from CLAP's training captions, and the captions-only rows show the
-  damage. Keeping the raw query in the fusion limits it. Weighting the raw query as much as all the
-  captions together (an ablation in `results.md`) roughly halves the loss but does not remove it.
+  class label such as "dog" is already the ideal CLAP query. Replacing it with paraphrases (the 3B
+  model's "a woof from a canine") moves away from CLAP's training captions, and the captions-only
+  rows show the damage. Keeping the raw query in the fusion limits it. Weighting the raw query as
+  much as all the captions together (an ablation in `results.md`) halves the loss for 0.5B and 3B
+  (-0.098 -> -0.044, -0.080 -> -0.040 mAP) but barely changes it for 1.5B (-0.043 -> -0.039).
 * **Model size does not rescue it.** 1.5B is the least harmful on ESC-50 and 3B is not better than
   1.5B. On CAPTDURE no planner differs from the raw query by more than the CI. The 0.5B model also
   produced 87 plans out of 1,000 that were still invalid after one retry. They fell back to rules,
   which is the fallback working as designed.
-* **What helps is the hybrid**, i.e. file names fused with CLAP by RRF (stage 1 and the refined
-  rules plan). CAPTDURE's file names name the class (`microwave/...`), so BM25 cannot find the exact
-  take, but fused with CLAP it lifts class R@1 from 0.45 to 0.51-0.53. In a real SFX library with
-  descriptive names this signal is stronger, and these benchmarks cannot measure it.
-* **RRF vs score fusion (ablation).** Fusing CLAP lists by mean z-score instead of RRF is within the
-  CI of RRF everywhere; it is slightly better on ESC-50 (0.875 vs 0.857 mAP with the rules plan).
-  RRF stays the app's choice because it also fuses BM25, whose scores are on an unrelated scale and
-  undefined for non-matching files.
+* **What helps is the hybrid**, i.e. file names fused with CLAP by RRF. Stage 1, which uses no
+  lexicon and no LLM, gives +0.003 MRR [+0.001, +0.006] and lifts class R@1 from 0.45 to 0.51 on all
+  4,902 captions. CAPTDURE's file names name the class (`microwave/...`), so BM25 cannot find the
+  exact take, only the class. In a real SFX library with descriptive names this signal is stronger,
+  and these benchmarks cannot measure it.
+* **RRF vs score fusion (ablation; paired CIs in `results.md`).** Fusing the same CLAP lists by mean
+  z-score instead of RRF is never significantly worse and is sometimes better on ESC-50. RRF stays
+  the app's choice because it also fuses BM25, whose scores are on an unrelated scale and undefined
+  for non-matching files.
 * Neither benchmark has what the agent is for: vague or compositional requests ("the whoosh when a
   sword swings past, no music") over files named in a different vocabulary. A human-written benchmark
   of such requests over a descriptively named library would be the right test; we have none, and
   we did not let an LLM write one.
 
-<!-- TEXT_AGENT_LATENCY -->
+### Latency (`demo/results/text_agent/latency.md`)
+
+The figures below are for 60 queries run one at a time on a laptop (20-thread CPU, RTX 3070 Ti
+Laptop 8 GB, fp16 on the GPU), with a library of 1,044 clips.
+
+| stage or planner | p50 | p95 |
+|---|---|---|
+| stage 1, instant (CLAP text encoder on CPU + BM25 + RRF) | **29 ms** | **39 ms** |
+| refine retrieval once a plan exists (captions embedded + RRF) | 30 ms | 42 ms |
+| plan: rules | < 0.1 ms | < 0.1 ms |
+| plan: Qwen2.5 0.5B, GPU | 2.1 s | 3.1 s |
+| plan: Qwen2.5 1.5B, GPU | 2.4 s | 3.7 s |
+| plan: Qwen2.5 3B, GPU | 4.6 s | 5.7 s |
+| plan: Qwen2.5 0.5B, CPU (the reproducible default for `local`) | 6.3 s | 9.1 s |
+| plan: Qwen2.5 1.5B, CPU | 13.9 s | 19.4 s |
+
+Stage 1 meets the < 50 ms target, so typing feels like a search bar. The LLM costs seconds on this
+hardware, and that is exactly why it never blocks the first results.
+
+With the default 8 s timeout, the CPU 0.5B model's slowest plans and its first plan fall back to the
+rules plan. The first plan also includes the model load. A call that falls back still finishes in
+the background and is cached. The CPU 1.5B model almost always falls back, so raise
+`VOCALOCATE_LLM_TIMEOUT` if you use it.
+
+The CPU rows were measured while a GPU planning job used one more CPU core, so they may be slightly
+pessimistic. A local server with a GPU (llama.cpp, vLLM) or a hosted model via the `openai` or
+`anthropic` backends is the practical way to get sub-second plans. We could not reach either during
+the evaluation, so those adapters are tested only against fake servers.
 
 ## Real data: Vocal Imitation Set, QVIM DEV and CAPTDURE
 
