@@ -85,6 +85,10 @@ def test_reindex_keeps_the_matrix_of_unchanged_clips_and_warms_new_ones(tmp_path
 def test_clap_load_warms_existing_libraries(tmp_path, monkeypatch):
     built = _count_builds(monkeypatch)
     monkeypatch.setattr(text_mod, "ClapScorer", lambda device: types.SimpleNamespace(version="v"))
+    # CI installs demo[dev] without the optional `text` extra; pretend transformers is present.
+    find_spec = app.importlib.util.find_spec
+    monkeypatch.setattr(app.importlib.util, "find_spec",
+                        lambda name, *a: object() if name == "transformers" else find_spec(name, *a))
     state = _state(tmp_path)
     state.libraries["lib"] = Library("lib", [], indexes={"m": _index("ab")})
     state._load_clap()
