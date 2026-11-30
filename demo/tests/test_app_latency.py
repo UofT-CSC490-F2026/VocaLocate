@@ -40,12 +40,13 @@ def test_warm_text_builds_once_per_clip_list(tmp_path, monkeypatch):
     built = _count_builds(monkeypatch)
     lib = Library("lib", [])
     _state(tmp_path).warm_text(lib)  # no CLAP: nothing to do
-    state = _state(tmp_path, clap=object())
+    warmed = []
+    state = _state(tmp_path, clap=types.SimpleNamespace(warm_up=lambda: warmed.append(1)))
     state.warm_text(lib)  # no index yet
-    assert built == []
+    assert built == [] and warmed == []
     lib.indexes = {"a": _index("xyz"), "b": _index("xyz"), "c": _index("zyx")}
     state.warm_text(lib)
-    assert built == ["lib", "lib"]  # b shares a's matrix; c lists the clips in another order
+    assert built == ["lib", "lib"] and warmed == [1]  # b shares a's matrix; c lists the clips in another order
     assert lib.indexes["b"].clap is lib.indexes["a"].clap and lib.indexes["c"].clap is not None
 
 

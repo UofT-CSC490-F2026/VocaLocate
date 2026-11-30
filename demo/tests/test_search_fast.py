@@ -188,3 +188,13 @@ def test_query_time_build_waits_for_a_running_build(fake_lake):
         assert t.is_alive()  # blocked behind the running build
     t.join(5)
     assert "s" in out
+
+
+def test_clap_warm_up_runs_one_text_forward_for_real_models(monkeypatch):
+    clap = text_mod.ClapScorer(backend="fake")
+    seen = []
+    monkeypatch.setattr(clap, "embed_text", lambda texts: seen.append(texts))
+    clap.warm_up()  # the fake backend has nothing to initialise
+    clap.backend = "hf"
+    clap.warm_up()
+    assert seen == [["warm up"]] and clap.text_cache == {}

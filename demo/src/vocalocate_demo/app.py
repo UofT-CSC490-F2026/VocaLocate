@@ -545,6 +545,7 @@ class AppState:
             return
         done = []
         try:
+            getattr(self.clap, "warm_up", lambda: None)()
             for idx in list(lib.indexes.values()):
                 if not any(_share_clap(d, idx) for d in done):
                     _clap_matrix(self.cfg, lib.name, idx, self.clap, lock=self.wh_lock)

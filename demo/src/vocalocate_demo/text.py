@@ -68,6 +68,12 @@ class ClapScorer:
         self.features = ClapFeatureExtractor.from_pretrained(model_name)
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
 
+    def warm_up(self) -> None:
+        """Run one throwaway text forward. The first one after load pays for lazy initialisation (~0.5 s on
+        a CPU against ~20 ms afterwards); the app calls this at index time so the first hint doesn't."""
+        if self.backend == "hf":
+            self.embed_text(["warm up"])
+
     # -- text ---------------------------------------------------------------
     def embed_text(self, texts: list[str]) -> np.ndarray:
         if self.backend == "fake":
