@@ -362,7 +362,8 @@ def main(argv: list[str] | None = None) -> int:
         from .latency import run_latency, to_markdown, write_results
 
         exts = {".wav", ".flac", ".mp3", ".ogg", ".aif", ".aiff"}
-        queries = sorted(p for p in args.queries.rglob("*") if p.suffix.lower() in exts)[: args.n_queries]
+        found = sorted(p for p in args.queries.rglob("*") if p.suffix.lower() in exts)
+        queries = found[:: max(1, len(found) // max(args.n_queries, 1))][: args.n_queries]  # spread over the folders
         res = run_latency(cfg, args.library, queries, args.model, sizes=tuple(int(n) for n in args.sizes.split(",") if n),
                           repeats=args.repeats, size_repeats=args.size_repeats, k=args.k, device=args.device,
                           clap_factory=(lambda: _clap(args)) if args.text else None, http=not args.no_http)
