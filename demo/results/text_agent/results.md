@@ -11,12 +11,27 @@ R@K = at least one relevant clip in the top K. File names encode class ids, not 
 | raw query -> CLAP | - | 0.869 [0.806, 0.924] | 0.92 | 0.94 | 0.96 | 0.908 | 0.911 | - |
 | "the sound of a {q}" -> CLAP | - | 0.809 [0.746, 0.867] | 0.90 | 0.96 | 0.96 | 0.896 | 0.897 | -0.060 [-0.101, -0.017] |
 | raw + plan captions, CLAP, RRF | rules | 0.857 [0.798, 0.909] | 0.92 | 0.96 | 0.98 | 0.908 | 0.912 | -0.012 [-0.040, +0.012] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | rules | 0.864 [0.807, 0.913] | 0.92 | 0.96 | 0.98 | 0.916 | 0.919 | -0.005 [-0.020, +0.013] |
 | raw + plan captions, CLAP, mean z-score | rules | 0.875 [0.817, 0.922] | 0.92 | 0.98 | 0.98 | 0.924 | 0.926 | +0.006 [-0.010, +0.025] |
 | plan captions only, CLAP, RRF | rules | 0.819 [0.753, 0.876] | 0.90 | 0.96 | 0.96 | 0.888 | 0.891 | -0.050 [-0.103, -0.001] |
 | raw + plan captions, CLAP, RRF | qwen0.5b-cpu | 0.770 [0.706, 0.833] | 0.92 | 0.96 | 0.98 | 0.840 | 0.854 | -0.099 [-0.153, -0.046] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | qwen0.5b-cpu | 0.823 [0.767, 0.876] | 0.94 | 0.98 | 0.98 | 0.896 | 0.906 | -0.046 [-0.080, -0.010] |
 | raw + plan captions, CLAP, mean z-score | qwen0.5b-cpu | 0.796 [0.731, 0.858] | 0.88 | 0.98 | 0.98 | 0.856 | 0.860 | -0.073 [-0.126, -0.021] |
 | plan captions only, CLAP, RRF | qwen0.5b-cpu | 0.647 [0.567, 0.729] | 0.70 | 0.84 | 0.94 | 0.714 | 0.711 | -0.222 [-0.303, -0.135] |
+| raw + plan captions, CLAP, RRF | qwen1.5b-cpu | 0.829 [0.769, 0.883] | 0.94 | 0.98 | 0.98 | 0.906 | 0.912 | -0.040 [-0.087, +0.002] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | qwen1.5b-cpu | 0.833 [0.774, 0.887] | 0.94 | 0.98 | 0.98 | 0.908 | 0.914 | -0.036 [-0.079, +0.005] |
+| raw + plan captions, CLAP, mean z-score | qwen1.5b-cpu | 0.857 [0.798, 0.905] | 0.94 | 0.98 | 0.98 | 0.922 | 0.927 | -0.012 [-0.053, +0.026] |
+| plan captions only, CLAP, RRF | qwen1.5b-cpu | 0.742 [0.664, 0.818] | 0.86 | 0.92 | 0.92 | 0.818 | 0.824 | -0.127 [-0.206, -0.050] |
+| raw + plan captions, CLAP, RRF | qwen0.5b-cuda | 0.771 [0.708, 0.834] | 0.92 | 0.96 | 0.98 | 0.842 | 0.856 | -0.098 [-0.152, -0.046] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | qwen0.5b-cuda | 0.825 [0.768, 0.877] | 0.94 | 0.98 | 0.98 | 0.898 | 0.909 | -0.044 [-0.078, -0.009] |
+| raw + plan captions, CLAP, mean z-score | qwen0.5b-cuda | 0.797 [0.731, 0.859] | 0.88 | 0.98 | 0.98 | 0.858 | 0.863 | -0.072 [-0.125, -0.021] |
+| plan captions only, CLAP, RRF | qwen0.5b-cuda | 0.651 [0.571, 0.732] | 0.72 | 0.84 | 0.94 | 0.722 | 0.720 | -0.218 [-0.299, -0.131] |
+| raw + plan captions, CLAP, RRF | qwen1.5b-cuda | 0.826 [0.766, 0.881] | 0.94 | 0.98 | 0.98 | 0.902 | 0.907 | -0.043 [-0.088, -0.001] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | qwen1.5b-cuda | 0.830 [0.770, 0.884] | 0.94 | 0.98 | 0.98 | 0.904 | 0.909 | -0.039 [-0.081, +0.002] |
+| raw + plan captions, CLAP, mean z-score | qwen1.5b-cuda | 0.853 [0.797, 0.903] | 0.92 | 0.98 | 0.98 | 0.916 | 0.918 | -0.016 [-0.055, +0.022] |
+| plan captions only, CLAP, RRF | qwen1.5b-cuda | 0.736 [0.659, 0.811] | 0.84 | 0.92 | 0.92 | 0.812 | 0.814 | -0.133 [-0.211, -0.058] |
 | raw + plan captions, CLAP, RRF | qwen3b-cuda | 0.789 [0.717, 0.857] | 0.84 | 0.94 | 0.96 | 0.860 | 0.858 | -0.080 [-0.136, -0.025] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | qwen3b-cuda | 0.829 [0.765, 0.886] | 0.88 | 0.94 | 0.98 | 0.892 | 0.890 | -0.040 [-0.078, -0.006] |
 | raw + plan captions, CLAP, mean z-score | qwen3b-cuda | 0.818 [0.745, 0.884] | 0.84 | 0.94 | 0.98 | 0.882 | 0.875 | -0.051 [-0.106, -0.003] |
 | plan captions only, CLAP, RRF | qwen3b-cuda | 0.699 [0.616, 0.781] | 0.80 | 0.88 | 0.94 | 0.776 | 0.784 | -0.170 [-0.248, -0.095] |
 
@@ -30,6 +45,7 @@ Exact-target metrics as in `vocalocate-demo benchmark-text` (runs_real/bench_tex
 | file-name BM25 | - | 0.021 [0.019, 0.023] | 0.004 | 0.019 | 0.041 | 0.063 | 0.126 | 0.335 | -0.031 [-0.035, -0.027] |
 | stage 1: CLAP(raw) + BM25(raw), RRF | - | 0.055 [0.051, 0.059] | 0.016 | 0.064 | 0.115 | 0.097 | 0.212 | 0.510 | +0.003 [+0.001, +0.006] |
 | raw + plan captions, CLAP, RRF | rules | 0.055 [0.051, 0.059] | 0.015 | 0.068 | 0.115 | 0.096 | 0.199 | 0.481 | +0.003 [-0.000, +0.007] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | rules | 0.054 [0.051, 0.058] | 0.012 | 0.069 | 0.115 | 0.097 | 0.202 | 0.487 | +0.003 [-0.000, +0.006] |
 | raw + plan captions, CLAP, mean z-score | rules | 0.055 [0.051, 0.059] | 0.016 | 0.067 | 0.116 | 0.096 | 0.198 | 0.470 | +0.004 [+0.000, +0.007] |
 | plan captions only, CLAP, RRF | rules | 0.051 [0.047, 0.055] | 0.014 | 0.062 | 0.105 | 0.094 | 0.188 | 0.453 | -0.001 [-0.005, +0.003] |
 | file-name BM25 + plan keywords | rules | 0.024 [0.021, 0.026] | 0.005 | 0.021 | 0.045 | 0.063 | 0.137 | 0.364 | -0.028 [-0.033, -0.024] |
@@ -45,14 +61,28 @@ Exact-target metrics as in `vocalocate-demo benchmark-text` (runs_real/bench_tex
 | file-name BM25 | - | 0.023 [0.018, 0.028] | 0.005 | 0.020 | 0.041 | 0.066 | 0.123 | 0.324 | -0.030 [-0.040, -0.020] |
 | stage 1: CLAP(raw) + BM25(raw), RRF | - | 0.057 [0.047, 0.066] | 0.018 | 0.060 | 0.117 | 0.096 | 0.208 | 0.502 | +0.004 [-0.002, +0.010] |
 | raw + plan captions, CLAP, RRF | rules | 0.058 [0.049, 0.067] | 0.018 | 0.070 | 0.123 | 0.101 | 0.196 | 0.466 | +0.005 [-0.004, +0.013] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | rules | 0.057 [0.048, 0.066] | 0.014 | 0.072 | 0.125 | 0.102 | 0.198 | 0.473 | +0.004 [-0.003, +0.011] |
 | raw + plan captions, CLAP, mean z-score | rules | 0.058 [0.049, 0.068] | 0.019 | 0.070 | 0.122 | 0.103 | 0.195 | 0.457 | +0.006 [-0.003, +0.014] |
 | plan captions only, CLAP, RRF | rules | 0.052 [0.044, 0.061] | 0.016 | 0.061 | 0.108 | 0.099 | 0.187 | 0.455 | -0.000 [-0.011, +0.010] |
 | file-name BM25 + plan keywords | rules | 0.024 [0.019, 0.029] | 0.005 | 0.020 | 0.040 | 0.066 | 0.132 | 0.349 | -0.029 [-0.039, -0.019] |
 | refined: CLAP(raw+captions) + BM25(raw+keywords) - negatives, RRF | rules | 0.062 [0.052, 0.071] | 0.020 | 0.077 | 0.128 | 0.103 | 0.210 | 0.514 | +0.009 [-0.000, +0.018] |
+| raw + plan captions, CLAP, RRF | qwen0.5b-cuda | 0.052 [0.044, 0.061] | 0.015 | 0.068 | 0.117 | 0.099 | 0.182 | 0.439 | -0.001 [-0.010, +0.008] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | qwen0.5b-cuda | 0.054 [0.045, 0.062] | 0.016 | 0.060 | 0.116 | 0.099 | 0.193 | 0.465 | +0.001 [-0.006, +0.008] |
+| raw + plan captions, CLAP, mean z-score | qwen0.5b-cuda | 0.054 [0.045, 0.064] | 0.019 | 0.060 | 0.108 | 0.101 | 0.177 | 0.419 | +0.001 [-0.008, +0.010] |
+| plan captions only, CLAP, RRF | qwen0.5b-cuda | 0.045 [0.038, 0.054] | 0.013 | 0.052 | 0.093 | 0.091 | 0.154 | 0.368 | -0.008 [-0.018, +0.003] |
+| file-name BM25 + plan keywords | qwen0.5b-cuda | 0.022 [0.018, 0.027] | 0.004 | 0.017 | 0.038 | 0.066 | 0.125 | 0.330 | -0.031 [-0.040, -0.021] |
+| refined: CLAP(raw+captions) + BM25(raw+keywords) - negatives, RRF | qwen0.5b-cuda | 0.055 [0.046, 0.064] | 0.016 | 0.068 | 0.119 | 0.099 | 0.196 | 0.476 | +0.002 [-0.007, +0.011] |
+| raw + plan captions, CLAP, RRF | qwen1.5b-cuda | 0.051 [0.043, 0.059] | 0.011 | 0.066 | 0.114 | 0.096 | 0.186 | 0.445 | -0.002 [-0.009, +0.005] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | qwen1.5b-cuda | 0.052 [0.044, 0.060] | 0.011 | 0.067 | 0.120 | 0.096 | 0.188 | 0.444 | -0.001 [-0.008, +0.005] |
+| raw + plan captions, CLAP, mean z-score | qwen1.5b-cuda | 0.052 [0.044, 0.061] | 0.014 | 0.064 | 0.110 | 0.096 | 0.185 | 0.428 | -0.001 [-0.007, +0.006] |
+| plan captions only, CLAP, RRF | qwen1.5b-cuda | 0.046 [0.039, 0.055] | 0.013 | 0.049 | 0.099 | 0.093 | 0.166 | 0.408 | -0.006 [-0.016, +0.004] |
+| file-name BM25 + plan keywords | qwen1.5b-cuda | 0.023 [0.018, 0.028] | 0.004 | 0.019 | 0.041 | 0.066 | 0.128 | 0.338 | -0.030 [-0.040, -0.020] |
+| refined: CLAP(raw+captions) + BM25(raw+keywords) - negatives, RRF | qwen1.5b-cuda | 0.053 [0.045, 0.061] | 0.012 | 0.071 | 0.125 | 0.094 | 0.205 | 0.496 | +0.000 [-0.007, +0.008] |
 | raw + plan captions, CLAP, RRF | qwen3b-cuda | 0.050 [0.042, 0.058] | 0.013 | 0.063 | 0.106 | 0.097 | 0.182 | 0.451 | -0.002 [-0.011, +0.006] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | qwen3b-cuda | 0.053 [0.045, 0.062] | 0.013 | 0.067 | 0.110 | 0.097 | 0.191 | 0.476 | +0.000 [-0.007, +0.007] |
 | raw + plan captions, CLAP, mean z-score | qwen3b-cuda | 0.052 [0.044, 0.061] | 0.013 | 0.060 | 0.107 | 0.099 | 0.182 | 0.432 | -0.001 [-0.010, +0.008] |
 | plan captions only, CLAP, RRF | qwen3b-cuda | 0.044 [0.037, 0.052] | 0.012 | 0.054 | 0.093 | 0.091 | 0.158 | 0.376 | -0.009 [-0.018, +0.001] |
 | file-name BM25 + plan keywords | qwen3b-cuda | 0.024 [0.019, 0.030] | 0.005 | 0.021 | 0.042 | 0.066 | 0.132 | 0.349 | -0.029 [-0.039, -0.019] |
 | refined: CLAP(raw+captions) + BM25(raw+keywords) - negatives, RRF | qwen3b-cuda | 0.055 [0.046, 0.063] | 0.014 | 0.070 | 0.114 | 0.096 | 0.198 | 0.494 | +0.002 [-0.007, +0.011] |
 
-Plans that were still invalid after one retry (replaced by the rules plan, as the app does): esc50/rules: 0, esc50/qwen0.5b-cpu: 1, esc50/qwen3b-cuda: 0, captdure_full/rules: 0, captdure_sub/rules: 0, captdure_sub/qwen3b-cuda: 0
+Plans that were still invalid after one retry (replaced by the rules plan, as the app does): esc50/rules: 0, esc50/qwen0.5b-cpu: 1, esc50/qwen1.5b-cpu: 0, esc50/qwen0.5b-cuda: 1, esc50/qwen1.5b-cuda: 0, esc50/qwen3b-cuda: 0, captdure_full/rules: 0, captdure_sub/rules: 0, captdure_sub/qwen0.5b-cuda: 87, captdure_sub/qwen1.5b-cuda: 2, captdure_sub/qwen3b-cuda: 0, esc50 identical plans qwen0.5b cpu-fp32 vs cuda-fp16: 46/50, esc50 identical plans qwen1.5b cpu-fp32 vs cuda-fp16: 49/50

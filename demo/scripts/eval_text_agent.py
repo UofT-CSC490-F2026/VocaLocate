@@ -370,7 +370,10 @@ def run_latency(planners: list[str], n: int = 30) -> dict:
             t0 = time.perf_counter()
             be._load()
             load = time.perf_counter() - t0
-            be.plan("warm up", None, 60)
+            try:
+                be.plan("a dog barking", None, 60)  # warm-up (kernels, caches); its plan is not timed
+            except ValueError:
+                pass
             ms = []
             for q in qs + esc_q:
                 t0 = time.perf_counter()

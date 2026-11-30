@@ -195,7 +195,67 @@ Making it a true agent (letting the model see the first results and re-plan) is 
 step. It would cost one more LLM round trip, which the latency numbers below show is only
 affordable on a GPU.
 
-<!-- TEXT_AGENT_RESULTS -->
+### Does the LLM help? (human-written queries; `demo/results/text_agent/`)
+
+`python scripts/eval_text_agent.py plans|eval|latency` reproduces everything. Every query is written by
+a person: the 50 ESC-50 class labels, and the CAPTDURE crowd captions. The LLMs only rewrite the
+queries. Planners:
+* `rules`
+* Qwen2.5-Instruct 0.5B, 1.5B and 3B.
+
+The quality plans were generated greedily on the GPU in fp16. The same weights in fp32 on the CPU give
+the identical plan for 46/50 (0.5B) and 49/50 (1.5B) ESC-50 labels. 95% CIs are percentile
+bootstrap over queries, and differences are paired against the raw query.
+
+| ESC-50, 50 labels x 2,000 clips | mAP | R@1 | nDCG@10 | mAP diff vs raw [95% CI] |
+|---|---|---|---|---|
+| raw label -> CLAP | **0.869** | 0.92 | 0.911 | - |
+| "the sound of a {label}" -> CLAP | 0.809 | 0.90 | 0.897 | -0.060 [-0.101, -0.017] |
+| rules plan, raw + captions, RRF | 0.857 | 0.92 | 0.912 | -0.012 [-0.040, +0.012] |
+| Qwen 0.5B plan, raw + captions, RRF | 0.771 | 0.92 | 0.856 | -0.098 [-0.152, -0.046] |
+| Qwen 1.5B plan, raw + captions, RRF | 0.826 | 0.94 | 0.907 | -0.043 [-0.088, -0.001] |
+| Qwen 3B plan, raw + captions, RRF | 0.789 | 0.84 | 0.858 | -0.080 [-0.136, -0.025] |
+| Qwen 3B plan, captions only | 0.699 | 0.80 | 0.784 | -0.170 [-0.248, -0.095] |
+
+| CAPTDURE, same 1,000 captions x 1,044 clips | MRR | R@10 | nDCG@10 | class R@1 | MRR diff vs raw [95% CI] |
+|---|---|---|---|---|---|
+| raw caption -> CLAP (= `benchmark-text`) | 0.053 | 0.110 | 0.190 | 0.448 | - |
+| file-name BM25 only | 0.023 | 0.041 | 0.123 | 0.324 | -0.030 [-0.040, -0.020] |
+| stage 1: CLAP + BM25, RRF | 0.057 | 0.117 | 0.208 | 0.502 | +0.004 [-0.002, +0.010] |
+| refined, rules plan | **0.062** | **0.128** | 0.210 | **0.514** | +0.009 [-0.000, +0.018] |
+| refined, Qwen 0.5B plan | 0.055 | 0.119 | 0.196 | 0.476 | +0.002 [-0.007, +0.011] |
+| refined, Qwen 1.5B plan | 0.053 | 0.125 | 0.205 | 0.496 | +0.000 [-0.007, +0.008] |
+| refined, Qwen 3B plan | 0.055 | 0.114 | 0.198 | 0.494 | +0.002 [-0.007, +0.011] |
+
+On all 4,902 CAPTDURE captions, the raw row reproduces `runs_real/bench_text_captdure.txt` exactly
+(MRR 0.052, R@10 0.112, nDCG@10 0.195). Stage 1 is +0.003 MRR [+0.001, +0.006], and the refined
+rules-plan search is +0.005 [+0.002, +0.009] with class R@1 0.454 -> 0.525. Both gains are small, but
+their intervals exclude zero.
+
+What this says, honestly:
+* **The LLM rewrite does not improve retrieval on these benchmarks; on ESC-50 it hurts.** A clean
+  class label such as "dog" is already the ideal CLAP query. Replacing it with paraphrases ("a woof
+  from a canine") moves away from CLAP's training captions, and the captions-only rows show the
+  damage. Keeping the raw query in the fusion limits it. Weighting the raw query as much as all the
+  captions together (an ablation in `results.md`) roughly halves the loss but does not remove it.
+* **Model size does not rescue it.** 1.5B is the least harmful on ESC-50 and 3B is not better than
+  1.5B. On CAPTDURE no planner differs from the raw query by more than the CI. The 0.5B model also
+  produced 87 plans out of 1,000 that were still invalid after one retry. They fell back to rules,
+  which is the fallback working as designed.
+* **What helps is the hybrid**, i.e. file names fused with CLAP by RRF (stage 1 and the refined
+  rules plan). CAPTDURE's file names name the class (`microwave/...`), so BM25 cannot find the exact
+  take, but fused with CLAP it lifts class R@1 from 0.45 to 0.51-0.53. In a real SFX library with
+  descriptive names this signal is stronger, and these benchmarks cannot measure it.
+* **RRF vs score fusion (ablation).** Fusing CLAP lists by mean z-score instead of RRF is within the
+  CI of RRF everywhere; it is slightly better on ESC-50 (0.875 vs 0.857 mAP with the rules plan).
+  RRF stays the app's choice because it also fuses BM25, whose scores are on an unrelated scale and
+  undefined for non-matching files.
+* Neither benchmark has what the agent is for: vague or compositional requests ("the whoosh when a
+  sword swings past, no music") over files named in a different vocabulary. A human-written benchmark
+  of such requests over a descriptively named library would be the right test; we have none, and
+  we did not let an LLM write one.
+
+<!-- TEXT_AGENT_LATENCY -->
 
 ## Real data: Vocal Imitation Set, QVIM DEV and CAPTDURE
 
