@@ -137,8 +137,8 @@ def run_experiment(
         release.write_fusion(out_dir, clap.version, {k: v["alpha"] for k, v in results["text"]["models"].items()})
 
     warehouse.load(cfg)
-    release.write_manifest(out_dir, APP_MODELS, source=source, seed=tcfg.seed)
     (out_dir / "results.json").write_text(json.dumps(results, indent=2, default=str), encoding="utf-8")
+    release.stamp(out_dir, APP_MODELS, source=source, seed=tcfg.seed)
     return results
 
 

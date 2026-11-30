@@ -163,6 +163,15 @@ def test_refresh_keeps_provenance_and_skips_folders_without_app_models(tmp_path)
     assert release.summary(fresh)["fusion"] is None
 
 
+def test_stamp_logs_instead_of_failing_a_training_run(tmp_path, caplog):
+    a = _folder(tmp_path / "a", {"shared": "v1"}, {"shared": 0.7})
+    assert release.stamp(a, APP_MODELS, source="vis")["provenance"]["source"] == "vis"
+    _ckpt(a / "shared.pt", "v1", seed=1)  # retrained into the same folder; fusion.json is from the old run
+    with caplog.at_level("WARNING"):
+        assert release.stamp(a, APP_MODELS, source="vis") is None
+    assert "re-run recipe-text" in caplog.text
+
+
 def test_git_commit(tmp_path, monkeypatch):
     assert release.git_commit(tmp_path) is None  # not a checkout
     monkeypatch.setattr(release.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "abc\n", ""))

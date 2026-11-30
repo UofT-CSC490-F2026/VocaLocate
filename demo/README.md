@@ -100,7 +100,8 @@ best validation MRR, the α and CLAP model used for fusion, and where the run ca
 code commit). `fusion.json` also names the hash of each checkpoint its α was tuned on. An import:
 
 - checks every file against the folder's manifest (a file edited afterwards is refused);
-- loads each checkpoint with `torch.load(weights_only=True)`, so a checkpoint cannot run code;
+- loads each checkpoint with `torch.load(weights_only=True)`, which refuses pickled code (the app and
+  `release` use it; training and benchmark commands still load trusted local files the old way);
 - refuses a `fusion.json` that was tuned on different checkpoints;
 - installs the folder as one release, exactly as it is: an old `fusion.json` never outlives its models;
 - keeps the last five releases under `lake/models/installed/releases/` for rollback.

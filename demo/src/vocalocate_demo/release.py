@@ -19,8 +19,11 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import logging
 import subprocess
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 MANIFEST = "manifest.json"
 FUSION = "fusion.json"
@@ -170,6 +173,16 @@ def write_manifest(folder: Path, names, source: str | None = None, **provenance)
     }
     save_manifest(folder, man)
     return man
+
+
+def stamp(folder: Path, names, **provenance) -> dict | None:
+    """write_manifest for training code, after its results are saved: a folder it cannot describe (e.g. a
+    fusion.json left by an earlier run, tuned on checkpoints this run replaced) is logged, not fatal."""
+    try:
+        return write_manifest(folder, names, **provenance)
+    except ReleaseError as exc:
+        log.warning("no manifest.json written for %s: %s (re-run recipe-text, or remove fusion.json)", folder, exc)
+        return None
 
 
 def refresh_manifest(folder: Path, names, **provenance) -> dict | None:

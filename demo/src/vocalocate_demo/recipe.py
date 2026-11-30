@@ -567,5 +567,5 @@ def run_recipe_suite(cfg: PipelineConfig, source: str, tcfg: T.TrainConfig, name
                  f", {bench} MRR {entry['benchmark'][bench]['mrr']:.3f}" if bench and "benchmark" in entry else "")
     if write_results:
         (out / "results.json").write_text(json.dumps(results, indent=2, default=str), encoding="utf-8")
-        release.write_manifest(out, APP_MODELS, source=source, seed=tcfg.seed)
+        release.stamp(out, APP_MODELS, source=source, seed=tcfg.seed)
     return results
