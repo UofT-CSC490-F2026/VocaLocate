@@ -227,7 +227,8 @@ bootstrap over queries, and differences are paired against the raw query.
 | refined, Qwen 1.5B plan | 0.053 | 0.125 | 0.205 | 0.496 | +0.000 [-0.007, +0.008] |
 | refined, Qwen 3B plan | 0.055 | 0.114 | 0.198 | 0.494 | +0.002 [-0.007, +0.011] |
 
-On all 4,902 CAPTDURE captions, the raw row reproduces `runs_real/bench_text_captdure.txt` exactly
+On all 4,902 CAPTDURE captions, Qwen 1.5B's refined search is +0.002 MRR [-0.001, +0.005] over the
+raw query; with its captions alone it is -0.007 [-0.011, -0.003]. The raw row reproduces `runs_real/bench_text_captdure.txt` exactly
 (MRR 0.052, R@10 0.112, nDCG@10 0.195). Stage 1 is +0.003 MRR [+0.001, +0.006], and the refined
 rules-plan search is +0.005 [+0.002, +0.009] with class R@1 0.454 -> 0.525. Both gains are small, but
 their intervals exclude zero.
@@ -256,10 +257,12 @@ What this says, honestly:
   4,902 captions. CAPTDURE's file names name the class (`microwave/...`), so BM25 cannot find the
   exact take, only the class. In a real SFX library with descriptive names this signal is stronger,
   and these benchmarks cannot measure it.
-* **RRF vs score fusion (ablation; paired CIs in `results.md`).** Fusing the same CLAP lists by mean
-  z-score instead of RRF is never significantly worse and is sometimes better on ESC-50. RRF stays
-  the app's choice because it also fuses BM25, whose scores are on an unrelated scale and undefined
-  for non-matching files.
+* **RRF vs score fusion (ablation; paired CIs in `results.md`).** Over the same CLAP lists, a mean
+  of per-query z-scored cosines beats RRF on ESC-50 for every planner, by +0.018 to +0.028 mAP (all
+  CIs exclude zero). On CAPTDURE the two tie, with differences of at most +0.002 MRR inside the CI.
+  RRF stays in the app because it also has to fuse BM25, whose scores are on an unrelated scale and
+  undefined for non-matching files. A better design suggested by this ablation: z-fuse the CLAP
+  lists into one list first, then RRF that list with BM25.
 * Neither benchmark has what the agent is for: vague or compositional requests ("the whoosh when a
   sword swings past, no music") over files named in a different vocabulary. A human-written benchmark
   of such requests over a descriptively named library would be the right test; we have none, and

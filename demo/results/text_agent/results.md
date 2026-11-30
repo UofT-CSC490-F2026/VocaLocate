@@ -50,6 +50,12 @@ Exact-target metrics as in `vocalocate-demo benchmark-text` (runs_real/bench_tex
 | plan captions only, CLAP, RRF | rules | 0.051 [0.047, 0.055] | 0.014 | 0.062 | 0.105 | 0.094 | 0.188 | 0.453 | -0.001 [-0.005, +0.003] |
 | file-name BM25 + plan keywords | rules | 0.024 [0.021, 0.026] | 0.005 | 0.021 | 0.045 | 0.063 | 0.137 | 0.364 | -0.028 [-0.033, -0.024] |
 | refined: CLAP(raw+captions) + BM25(raw+keywords) - negatives, RRF | rules | 0.057 [0.053, 0.061] | 0.016 | 0.069 | 0.120 | 0.096 | 0.213 | 0.525 | +0.005 [+0.002, +0.009] |
+| raw + plan captions, CLAP, RRF | qwen1.5b-cuda | 0.051 [0.048, 0.055] | 0.012 | 0.063 | 0.109 | 0.095 | 0.192 | 0.460 | -0.000 [-0.003, +0.003] |
+| raw (weight = #captions) + plan captions, CLAP, RRF | qwen1.5b-cuda | 0.052 [0.048, 0.056] | 0.012 | 0.064 | 0.113 | 0.096 | 0.195 | 0.466 | +0.000 [-0.002, +0.003] |
+| raw + plan captions, CLAP, mean z-score | qwen1.5b-cuda | 0.052 [0.049, 0.056] | 0.013 | 0.065 | 0.112 | 0.096 | 0.190 | 0.448 | +0.001 [-0.002, +0.004] |
+| plan captions only, CLAP, RRF | qwen1.5b-cuda | 0.044 [0.041, 0.048] | 0.010 | 0.049 | 0.095 | 0.090 | 0.167 | 0.404 | -0.007 [-0.011, -0.003] |
+| file-name BM25 + plan keywords | qwen1.5b-cuda | 0.022 [0.020, 0.025] | 0.004 | 0.021 | 0.044 | 0.063 | 0.132 | 0.349 | -0.029 [-0.034, -0.025] |
+| refined: CLAP(raw+captions) + BM25(raw+keywords) - negatives, RRF | qwen1.5b-cuda | 0.054 [0.050, 0.058] | 0.014 | 0.064 | 0.114 | 0.095 | 0.209 | 0.509 | +0.002 [-0.001, +0.005] |
 
 ## CAPTDURE, fixed random subset of 1000 captions (every planner)
 
@@ -85,4 +91,21 @@ Exact-target metrics as in `vocalocate-demo benchmark-text` (runs_real/bench_tex
 | file-name BM25 + plan keywords | qwen3b-cuda | 0.024 [0.019, 0.030] | 0.005 | 0.021 | 0.042 | 0.066 | 0.132 | 0.349 | -0.029 [-0.039, -0.019] |
 | refined: CLAP(raw+captions) + BM25(raw+keywords) - negatives, RRF | qwen3b-cuda | 0.055 [0.046, 0.063] | 0.014 | 0.070 | 0.114 | 0.096 | 0.198 | 0.494 | +0.002 [-0.007, +0.011] |
 
-Plans that were still invalid after one retry (replaced by the rules plan, as the app does): esc50/rules: 0, esc50/qwen0.5b-cpu: 1, esc50/qwen1.5b-cpu: 0, esc50/qwen0.5b-cuda: 1, esc50/qwen1.5b-cuda: 0, esc50/qwen3b-cuda: 0, captdure_full/rules: 0, captdure_sub/rules: 0, captdure_sub/qwen0.5b-cuda: 87, captdure_sub/qwen1.5b-cuda: 2, captdure_sub/qwen3b-cuda: 0, esc50 identical plans qwen0.5b cpu-fp32 vs cuda-fp16: 46/50, esc50 identical plans qwen1.5b cpu-fp32 vs cuda-fp16: 49/50
+## Ablation: score fusion (mean z-score) vs RRF, same CLAP lists (raw + plan captions)
+
+| dataset | planner | metric | z-score minus RRF [95% CI] |
+|---|---|---|---|
+| esc50 | rules | mAP | +0.018 [+0.006, +0.036] |
+| esc50 | qwen0.5b-cpu | mAP | +0.026 [+0.014, +0.040] |
+| esc50 | qwen1.5b-cpu | mAP | +0.028 [+0.016, +0.042] |
+| esc50 | qwen0.5b-cuda | mAP | +0.025 [+0.013, +0.040] |
+| esc50 | qwen1.5b-cuda | mAP | +0.027 [+0.015, +0.041] |
+| esc50 | qwen3b-cuda | mAP | +0.028 [+0.014, +0.047] |
+| captdure_full | rules | MRR | +0.000 [-0.001, +0.002] |
+| captdure_full | qwen1.5b-cuda | MRR | +0.001 [-0.001, +0.003] |
+| captdure_sub | rules | MRR | +0.001 [-0.004, +0.005] |
+| captdure_sub | qwen0.5b-cuda | MRR | +0.002 [-0.001, +0.006] |
+| captdure_sub | qwen1.5b-cuda | MRR | +0.001 [-0.002, +0.005] |
+| captdure_sub | qwen3b-cuda | MRR | +0.002 [-0.001, +0.005] |
+
+Plans that were still invalid after one retry (replaced by the rules plan, as the app does): esc50/rules: 0, esc50/qwen0.5b-cpu: 1, esc50/qwen1.5b-cpu: 0, esc50/qwen0.5b-cuda: 1, esc50/qwen1.5b-cuda: 0, esc50/qwen3b-cuda: 0, captdure_full/rules: 0, captdure_full/qwen1.5b-cuda: 27, captdure_sub/rules: 0, captdure_sub/qwen0.5b-cuda: 87, captdure_sub/qwen1.5b-cuda: 2, captdure_sub/qwen3b-cuda: 0, esc50 identical plans qwen0.5b cpu-fp32 vs cuda-fp16: 46/50, esc50 identical plans qwen1.5b cpu-fp32 vs cuda-fp16: 49/50
