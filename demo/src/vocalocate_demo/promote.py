@@ -112,13 +112,13 @@ def choose_fusion(cfg, name: str, model, tcfg, source: str | None, clap_factory)
     """α for `name`, tuned on `source`'s validation hints when it has any; else 0.5 with the reason."""
     def fallback(why: str) -> dict:
         return {"alpha": DEFAULT_ALPHA, "tuned": False,
-                "note": f"{why}; α = {DEFAULT_ALPHA} is the app's default, recorded explicitly"}
+                "note": f"{why}; alpha = {DEFAULT_ALPHA} is the app's default, recorded explicitly"}
 
     if not source:
         return fallback("no --alpha-source given (no validation split with text hints to tune on)")
     ds = load_dataset(cfg, [source])
     if not ds.hints:
-        return fallback(f"source '{source}' has no text hints in the warehouse, so α cannot be tuned")
+        return fallback(f"source '{source}' has no text hints in the warehouse, so alpha cannot be tuned")
     res = run_text_branch(cfg, source, ds, {name: model}, tcfg, clap_factory())
     hit = res["models"].get(name)
     if hit is None:
@@ -126,7 +126,7 @@ def choose_fusion(cfg, name: str, model, tcfg, source: str | None, clap_factory)
     return {"alpha": hit["alpha"], "tuned": True, "clap": res["clap"], "source": source,
             "n_queries": res["n_queries"], "val_curve": hit["val_curve"],
             "test_mrr": {k: v["mrr"] for k, v in hit["test"].items()},
-            "note": f"α chosen by validation MRR on '{source}' (fusion.tune_alpha); test scored once"}
+            "note": f"alpha chosen by validation MRR on '{source}' (fusion.tune_alpha); test scored once"}
 
 
 def _set_newer(staged: Path, fs, remote: str) -> None:
@@ -211,7 +211,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--name", help="model name in the app (default: the checkpoint's file name, e.g. shared)")
     p.add_argument("--trained-on", help="training source, recorded in the card (e.g. vimsketch)")
     p.add_argument("--record-dir", type=Path, help="also write model_card.json and fusion.json here, pass or fail")
-    p.add_argument("--alpha-source", help="source with text hints whose validation split tunes α (default: none)")
+    p.add_argument("--alpha-source", help="source with text hints whose validation split tunes alpha (default: none)")
     p.add_argument("--git-commit", help="commit to record (default: git rev-parse HEAD)")
     p.add_argument("--device", default="auto")
     _clap_args(p)
@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     g = card["gate"]
     print(f"{card['model_version']} on {args.on}: {METRIC} {card['metrics'].get(METRIC, 0.0):.4f} "
           f"({card['dataset']['n_queries']} queries), threshold {g['threshold']:.3f}, "
-          f"vs promoted: {g['comparison']}; α = {card['fusion']['alpha']} ({'tuned' if card['fusion']['tuned'] else 'default'})")
+          f"vs promoted: {g['comparison']}; alpha = {card['fusion']['alpha']} ({'tuned' if card['fusion']['tuned'] else 'default'})")
     for c in g["checks"]:
         print(f"  [{'pass' if c['passed'] else 'FAIL'}] {c['check']}: {c['detail']}")
     print(f"PROMOTED to {args.target}" if g["passed"] else "NOT PROMOTED")
