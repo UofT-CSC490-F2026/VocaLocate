@@ -36,6 +36,10 @@ class OrtQueryEncoder:
 
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        # ORT's intra-op threads spin-wait after each run by default. That costs this ~10 ms forward
+        # nothing, but starves PyTorch in the same process: the first CLAP text forward after a few
+        # voice queries took ~580 ms instead of ~60 ms (the first text hint), so they sleep instead.
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self.path = Path(path)
         self.session = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
         self.input = self.session.get_inputs()[0].name

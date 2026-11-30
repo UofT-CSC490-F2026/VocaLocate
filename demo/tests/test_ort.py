@@ -49,7 +49,7 @@ class _FakeSession:
 def fake_ort(monkeypatch):
     """A stand-in onnxruntime whose session runs the torch model (scaled, to fake a bad export)."""
     mod = types.SimpleNamespace(
-        SessionOptions=lambda: types.SimpleNamespace(),
+        SessionOptions=lambda: types.SimpleNamespace(add_session_config_entry=lambda key, value: None),
         GraphOptimizationLevel=types.SimpleNamespace(ORT_ENABLE_ALL=99),
         InferenceSession=_FakeSession,
     )
