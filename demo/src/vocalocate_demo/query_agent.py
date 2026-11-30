@@ -378,7 +378,7 @@ class LocalBackend:
                 dtype = torch.float16 if device == "cuda" else torch.float32
                 self.torch, self.device = torch, torch.device(device)
                 self.tokenizer = AutoTokenizer.from_pretrained(self.model_name, padding_side="left")
-                self.model = AutoModelForCausalLM.from_pretrained(self.model_name, torch_dtype=dtype).to(self.device).eval()
+                self.model = AutoModelForCausalLM.from_pretrained(self.model_name, dtype=dtype).to(self.device).eval()
 
     def _prompt(self, text: str, error: str | None) -> str:
         return self.tokenizer.apply_chat_template(_messages(text, error), tokenize=False, add_generation_prompt=True) + "{"

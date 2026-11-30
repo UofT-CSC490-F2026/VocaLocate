@@ -237,7 +237,7 @@ def _fake_hf(monkeypatch, replies, cuda=False, pad=None):
     tf.AutoTokenizer = types.SimpleNamespace(
         from_pretrained=lambda name, padding_side: loads.append(("tok", name, padding_side)) or tok)
     tf.AutoModelForCausalLM = types.SimpleNamespace(
-        from_pretrained=lambda name, torch_dtype: loads.append(("model", name, torch_dtype)) or model)
+        from_pretrained=lambda name, dtype: loads.append(("model", name, dtype)) or model)
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "transformers", tf)
     return loads, tok, model
