@@ -360,7 +360,8 @@ class OpenAIBackend:
 
 class AnthropicBackend:
     """Claude via the Messages API with structured outputs (`output_config.format`), so the reply text is
-    schema-shaped JSON. No sampling parameters (current models reject non-default ones), low effort."""
+    schema-shaped JSON. No sampling parameters (Haiku 5.5, the default, rejects non-default ones) and no
+    forced tool call (newer Opus and Sonnet models reject it); low effort."""
 
     name = "anthropic"
 

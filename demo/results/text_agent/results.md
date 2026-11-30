@@ -37,7 +37,7 @@ R@K = at least one relevant clip in the top K. File names encode class ids, not 
 
 ## CAPTDURE, all 4,902 test captions x 1,044 clips
 
-Exact-target metrics as in `vocalocate-demo benchmark-text` (runs_real/bench_text_captdure.txt). CAPTDURE file names (`microwave/microwave_01_008.wav`) name the class, so file-name search can only find the class, never the exact take.
+Exact-target metrics as in `vocalocate-demo benchmark-text` (our local run: runs_real/bench_text_captdure.txt, not in the repo). CAPTDURE file names (`microwave/microwave_01_008.wav`) name the class, so file-name search can only find the class, never the exact take.
 
 | variant | planner | MRR [95% CI] | R@1 | R@5 | R@10 | fine MRR | nDCG@10 | class R@1 | MRR diff vs raw [95% CI] |
 |---|---|---|---|---|---|---|---|---|---|
@@ -59,7 +59,7 @@ Exact-target metrics as in `vocalocate-demo benchmark-text` (runs_real/bench_tex
 
 ## CAPTDURE, fixed random subset of 1000 captions (every planner)
 
-Exact-target metrics as in `vocalocate-demo benchmark-text` (runs_real/bench_text_captdure.txt). CAPTDURE file names (`microwave/microwave_01_008.wav`) name the class, so file-name search can only find the class, never the exact take.
+Exact-target metrics as in `vocalocate-demo benchmark-text` (our local run: runs_real/bench_text_captdure.txt, not in the repo). CAPTDURE file names (`microwave/microwave_01_008.wav`) name the class, so file-name search can only find the class, never the exact take.
 
 | variant | planner | MRR [95% CI] | R@1 | R@5 | R@10 | fine MRR | nDCG@10 | class R@1 | MRR diff vs raw [95% CI] |
 |---|---|---|---|---|---|---|---|---|---|

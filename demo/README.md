@@ -163,10 +163,12 @@ the first results**.
 **The query-rewriting workflow** (`query_agent.py`; the code calls it the "query agent") asks the model for a JSON plan
 `{captions, keywords, negative, hint}`. How the output is shaped depends on the backend:
 * `anthropic`: Claude structured outputs (`output_config.format` with the plan's JSON schema), so the
-  reply is schema-constrained. No forced tool call and no `temperature`: current Claude models reject
-  forced `tool_choice` or non-default sampling parameters.
+  reply is schema-constrained. No forced tool call and no `temperature`: the default model, Claude
+  Haiku 5.5, rejects non-default sampling parameters with a 400, and newer Opus and Sonnet models reject
+  forced `tool_choice`, so structured outputs is the mechanism that works across current models.
 * `openai`: the JSON schema as `response_format` (`json_schema`, strict). The output is
-  schema-constrained only if the server honours that field (llama.cpp, vLLM and Ollama do).
+  schema-constrained only if the server honours that field. We have not tested this against a real
+  server; the adapter is tested against a fake one.
 * `local`: **prompting only, not constrained decoding.** The model gets the schema in the system
   prompt plus one worked example, and its reply is prefilled with `{`. Nothing stops it from writing
   an invalid plan (the 0.5B model does, for 87 of 1,000 CAPTDURE captions even after the retry).
@@ -247,7 +249,8 @@ bootstrap over queries, and differences are paired against the raw query.
 | refined, Qwen 3B plan | 0.055 | 0.114 | 0.198 | 0.494 | +0.002 [-0.007, +0.011] |
 
 On all 4,902 CAPTDURE captions, Qwen 1.5B's refined search is +0.002 MRR [-0.001, +0.005] over the
-raw query; with its captions alone it is -0.007 [-0.011, -0.003]. The raw row reproduces `runs_real/bench_text_captdure.txt` exactly
+raw query; with its captions alone it is -0.007 [-0.011, -0.003]. The raw row reproduces our earlier `vocalocate-demo benchmark-text` run on CAPTDURE exactly (a local
+output, `runs_real/bench_text_captdure.txt`, not in the repository)
 (MRR 0.052, R@10 0.112, nDCG@10 0.195). Stage 1 is +0.003 MRR [+0.001, +0.006], and the refined
 rules-plan search is +0.005 [+0.002, +0.009] with class R@1 0.454 -> 0.525. Both gains are small, but
 their intervals exclude zero.

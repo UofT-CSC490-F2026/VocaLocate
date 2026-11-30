@@ -179,7 +179,8 @@ def test_anthropic_backend(monkeypatch):
     req, body, _ = seen[0]
     assert req.full_url == qa.ANTHROPIC_URL
     assert req.get_header("X-api-key") == "k-1" and req.get_header("Anthropic-version") == "2023-06-01"
-    # Structured outputs, no forced tool call and no sampling parameters (current models reject both).
+    # Structured outputs, no forced tool call (newer Opus/Sonnet reject it) and no sampling parameters
+    # (Haiku 5.5, the default, rejects non-default ones).
     assert "tools" not in body and "tool_choice" not in body and "temperature" not in body
     fmt = body["output_config"]["format"]
     assert fmt["type"] == "json_schema" and fmt["schema"] == qa.ANTHROPIC_SCHEMA

@@ -15,8 +15,12 @@ dataset are used). LLMs only rewrite them; they never write queries.
 
 Reproduce every table in demo/results/text_agent/:
 
-    python scripts/eval_text_agent.py plans  --models rules,qwen0.5b-cpu,qwen1.5b-cpu,qwen0.5b-cuda,qwen3b-cuda
+    python scripts/eval_text_agent.py plans  --models rules,qwen0.5b-cuda,qwen1.5b-cuda,qwen3b-cuda
     python scripts/eval_text_agent.py plans  --models qwen1.5b-cuda --full
+
+The CPU planners (qwen0.5b-cpu, qwen1.5b-cpu) were planned for ESC-50 only (the fp32-vs-fp16 check):
+`plans` for them would also plan the 1,000-caption CAPTDURE subset, which takes hours on a CPU and
+adds rows the committed tables do not have; the committed cache holds only their ESC-50 plans.
     python scripts/eval_text_agent.py eval   --models rules,qwen0.5b-cpu,qwen1.5b-cpu,qwen0.5b-cuda,qwen1.5b-cuda,qwen3b-cuda
     python scripts/eval_text_agent.py latency --models rules,qwen0.5b-cuda,qwen1.5b-cuda,qwen3b-cuda,qwen0.5b-cpu,qwen1.5b-cpu
 
@@ -347,7 +351,7 @@ def write_markdown(out: dict) -> None:
         if not out[split]:
             continue
         L += ["", f"## {title}", "",
-              "Exact-target metrics as in `vocalocate-demo benchmark-text` (runs_real/bench_text_captdure.txt). "
+              "Exact-target metrics as in `vocalocate-demo benchmark-text` (our local run: runs_real/bench_text_captdure.txt, not in the repo). "
               "CAPTDURE file names (`microwave/microwave_01_008.wav`) name the class, so file-name search can "
               "only find the class, never the exact take.", "",
               "| variant | planner | MRR [95% CI] | R@1 | R@5 | R@10 | fine MRR | nDCG@10 | class R@1 | MRR diff vs raw [95% CI] |",
