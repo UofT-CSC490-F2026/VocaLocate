@@ -179,17 +179,22 @@ vocalocate-demo latency --workdir <scratch> --library <ESC-50>/audio `
   instrumentation only, with no behaviour change.
 * Hardware: an i9-12900H laptop (6P+8E cores, 20 threads), Windows 11, torch 2.11 with 14
   intra-op threads, onnxruntime 1.31, and an RTX 3070 Ti Laptop GPU for the CUDA column.
-* Unless noted, each search ran alone (concurrency 1). Other jobs shared the machine during these
-  runs, so expect ±30% between runs on single stages. The before→after gaps below are 5x to 800x.
+* Unless noted, each search ran alone (concurrency 1). Other jobs, including other workstreams' test
+  runs, shared the machine, and the load changed between runs. Across four AFTER runs of nearly the same
+  code, warm voice p50 ranged from 17.8 to 35 ms and the CLAP text forward (`text_embed`) from 20.8 to
+  88 ms. BEFORE and the final AFTER also ran under different background load. Stages that changed by
+  2x or more (most here change 3x to 3000x) are real; smaller differences may not be.
 
-**Budget, and where we stand.** The budget was set before the AFTER runs. "p95" is over 30
+**Budget, and where we stand.** The course audit asked for the first and third targets (warm voice
+p95 < 150 ms end to end on a laptop CPU, typed-text p95 < 50 ms) after a first AFTER run existed. We
+added the other four. "p95" is over 30
 searches, or 48 for the load rows.
 
 | Target (laptop CPU unless noted) | Before | After | Met? |
 |---|---|---|---|
 | Warm voice search, end to end over HTTP, 1 client: p95 < 150 ms | 193 ms | **75 ms** | yes |
 | Re-rank with a hint already used (typing back and forth), over HTTP: p95 < 50 ms | 30 ms | **21 ms** | yes |
-| A new hint (typing a new word, server side): p95 < 50 ms | 510 ms | **120 ms** (30.6 ms in a quieter run of `7f8a1f0`; 46 ms on the GPU) | CPU no, GPU yes |
+| A new hint (typing a new word, server side): p95 < 50 ms | 510 ms | **120 ms** (30.6 ms in an earlier AFTER run at `7f8a1f0` on a quieter machine, not in the committed results; 46 ms on the GPU) | CPU no, GPU yes |
 | First hint after a library is indexed: < 1 s | **411 s** | **140 ms** | yes |
 | Warm voice over HTTP with 4 concurrent clients: p95 < 150 ms | (not measured) | **104 ms** | yes |
 | Warm voice over HTTP with 8 concurrent clients: p95 < 150 ms | (not measured) | **187 ms** | no (CPU saturated) |
@@ -224,19 +229,20 @@ client-side round trips; GPU = `--device cuda`, run at `729a2b7`):
 * **p95 of "repeated hint" at 1k/10k/100k (in the JSON).** It includes the first use of that hint
   on the index: 6.8 s before and 17 ms after at 100k.
 
-**Where a warm voice query's time goes, p50 ms (CPU):**
+**Where a warm voice query's time goes, p50 / p95 ms (CPU):**
 
 | Stage | Before | After |
 |---|---|---|
-| write temp file → **decode from memory** | 2.0 | 0.6 |
-| clean (decode before; trim, resample to 32 kHz, loudness) | 23.6 | 10.9 |
-| log-mel | 2.3 | 2.7 |
-| encode (PyTorch → **ONNX Runtime**) | 37.8 | 10.7 |
-| rank (scores, fusion, top-k) | 0.7 | 0.6 |
-| annotate (path→position dict + 2nd matmul → none) | 0.9 | 0.15 |
-| **total** | **69.8** | **25.9** |
+| write temp file → **decode from memory** | 2.0 / 2.8 | 0.6 / 1.3 |
+| clean (decode before; trim, resample to 32 kHz, loudness) | 23.6 / 30.3 | 10.9 / 13.9 |
+| log-mel | 2.3 / 6.9 | 2.7 / 5.9 |
+| encode (PyTorch → **ONNX Runtime**) | 37.7 / 60.0 | 10.7 / 12.2 |
+| rank (scores, fusion, top-k) | 0.7 / 0.9 | 0.6 / 0.9 |
+| annotate (path→position dict + 2nd matmul → none) | 0.9 / 1.0 | 0.1 / 0.2 |
+| **total** | **69.8 / 97.7** | **25.9 / 33.6** |
 
-For a new hint, the per-hint warehouse query (42 ms) and Parquet re-read/rewrite (332 ms) are gone.
+For a new hint, the per-hint warehouse query (p50/p95 42/49 ms) and Parquet re-read/rewrite
+(332/380 ms) are gone.
 What remains is the CLAP text forward (`text_embed`) plus a 0.5 ms (N × 512) product.
 
 **Load: concurrent HTTP clients sending warm voice searches** (after, CPU, 48 requests per level):
@@ -282,7 +288,11 @@ p95 roughly doubles. A desktop app serves one person, so the 1-client row is the
 | PyTorch dynamic int8 (Linear layers) | about 10% slower | 0.2825 | 0.9991 | **56%** (rejected) |
 | PyTorch fp32 on the RTX 3070 Ti | 14-19 (cold 0.3-0.85 s) | – | – | – |
 
-* **ONNX Runtime.** About 4x faster, with identical rankings. The app exports the tower once per
+* **ONNX Runtime.** About 4x faster, with identical rankings. The study table above used a
+  features-only export. The export the app ships (`ort.query_encoder`, the full tower) was checked
+  separately on all 969 QVIM DEV test queries: MRR 0.2825 for both, min cosine 1.000000 and the
+  same top-10 for every query
+  ([`app_export_gate.json`](results/latency/query_encoder/app_export_gate.json)). The app exports the tower once per
   model version, checks it against PyTorch at load and falls back to PyTorch if anything fails. It
   is CPU only and optional (`pip install onnxruntime`; `VOCALOCATE_ORT=0` turns it off).
 * **int8.** MobileNet's Linear layers are its squeeze-excitation gates, so quantising them moved

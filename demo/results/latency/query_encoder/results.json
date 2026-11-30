@@ -16,7 +16,7 @@
       8,
       14
     ],
-    "model": "C:\\Users\\tjsin\\vocalocate-gpu\\runs_vim\\models\\vimsketch\\recipe-492\\shared.pt",
+    "model": "models/vimsketch/recipe-492/shared.pt",
     "frames": 1000,
     "n_test_queries": 969,
     "n_test_candidates": 119,

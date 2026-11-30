@@ -23,7 +23,7 @@
     "platform": "Windows-11-10.0.26300-SP0",
     "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
     "torch": "2.11.0+cu128",
-    "model": "C:\\Users\\tjsin\\vocalocate-gpu\\runs_vim\\models\\vimsketch\\recipe-492\\shared.pt",
+    "model": "models/vimsketch/recipe-492/shared.pt",
     "model_version": "vimsketch-recipe-shared-492",
     "library_clips": 2000,
     "queries": 20,

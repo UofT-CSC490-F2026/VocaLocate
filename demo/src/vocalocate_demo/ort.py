@@ -3,7 +3,8 @@
 The query path runs the imitation tower once per search on a (1, n_mels, frames) log-mel. On the
 desktop app's default CPU, PyTorch eager takes ~21-27 ms for the MobileNetV3 tower; ONNX Runtime with
 full graph optimisation (conv+BN+activation fusion, no per-op Python dispatch) takes ~5-6 ms, with
-cosine 1.000000 against torch and the same top-10 for every QVIM DEV query (demo/results/latency/
+cosine 1.000000 against torch and the same top-10 for every QVIM DEV query (this export:
+results/latency/query_encoder/app_export_gate.json; the variant study: demo/results/latency/
 query_encoder). Dynamic int8 quantisation was rejected: torch's changed the top-10 of 44% of queries
 (its Linear layers are MobileNet's squeeze-excitation gates, which are on the embedding path).
 
@@ -45,17 +46,26 @@ class OrtQueryEncoder:
         self.input = self.session.get_inputs()[0].name
 
     def __call__(self, mel: np.ndarray) -> np.ndarray:
-        return self.session.run(None, {self.input: np.ascontiguousarray(mel, dtype=np.float32)})[0]
+        out = self.session.run(None, {self.input: np.ascontiguousarray(mel, dtype=np.float32)})[0]
+        # EfficientAT squeezes its pooled features, which the trace records for batch 1: a batch of B comes
+        # back as (1, B, dim) with the right values. The app queries one recording at a time; reshape anyway.
+        return out.reshape(len(mel), -1)
 
 
 def _export_guard():
     """torch's TorchScript exporter imports the `onnx` package only to inline custom onnxscript functions.
 
     Our towers have none, so without `onnx` installed that step can safely return the serialized model
-    unchanged; with `onnx` installed nothing is patched.
+    unchanged; with the real `onnx` installed nothing is patched. (Checked by its API, not by import
+    alone: any folder named `onnx` on sys.path imports as an empty namespace package.)
     """
-    if importlib.util.find_spec("onnx") is not None:
-        return nullcontext()
+    try:
+        import onnx
+
+        if hasattr(onnx, "load_model_from_string"):
+            return nullcontext()
+    except ImportError:
+        pass
     try:
         from torch.onnx._internal.torchscript_exporter import onnx_proto_utils
     except ImportError:  # another torch layout: try the export as is (a failure falls back to torch)

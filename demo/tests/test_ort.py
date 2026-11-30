@@ -28,7 +28,8 @@ def test_real_export_matches_torch_and_is_cached(tmp_path):
     x = np.random.default_rng(1).standard_normal((3, 32, 48)).astype(np.float32)
     with torch.no_grad():
         ref = model.embed_imitation(torch.from_numpy(x)).numpy()
-    assert np.allclose(enc(x), ref, atol=1e-5)  # dynamic batch axis
+    got = enc(x)
+    assert got.shape == ref.shape and np.allclose(got, ref, atol=1e-5)  # a batch, not just one recording
     mtime = enc.path.stat().st_mtime_ns
     assert ort.query_encoder(model, tcfg, "v1", tmp_path).path.stat().st_mtime_ns == mtime  # not re-exported
 
@@ -95,16 +96,14 @@ def test_no_onnxruntime(tmp_path, monkeypatch):
 
 
 def test_export_guard(monkeypatch):
-    real_find = importlib.util.find_spec
-    monkeypatch.setattr(ort.importlib.util, "find_spec",
-                        lambda name, *a: object() if name == "onnx" else real_find(name, *a))
-    assert isinstance(ort._export_guard(), type(ort.nullcontext()))  # onnx installed: nothing patched
-    monkeypatch.setattr(ort.importlib.util, "find_spec",
-                        lambda name, *a: None if name == "onnx" else real_find(name, *a))
-    with ort._export_guard():
-        from torch.onnx._internal.torchscript_exporter import onnx_proto_utils
+    monkeypatch.setitem(sys.modules, "onnx", types.SimpleNamespace(load_model_from_string=lambda b: b))
+    assert isinstance(ort._export_guard(), type(ort.nullcontext()))  # the real onnx: nothing patched
+    for absent in (None, types.SimpleNamespace()):  # not installed, or a stray `onnx` folder on sys.path
+        monkeypatch.setitem(sys.modules, "onnx", absent)
+        with ort._export_guard():
+            from torch.onnx._internal.torchscript_exporter import onnx_proto_utils
 
-        assert onnx_proto_utils._add_onnxscript_fn(b"x", {}) == b"x"
+            assert onnx_proto_utils._add_onnxscript_fn(b"x", {}) == b"x"
     monkeypatch.setitem(sys.modules, "torch.onnx._internal.torchscript_exporter", None)
     assert isinstance(ort._export_guard(), type(ort.nullcontext()))  # unknown torch layout
 
@@ -116,3 +115,18 @@ def test_an_unexportable_model_falls_back_to_torch(tmp_path, caplog, monkeypatch
     model.hparams["encoder"] = "mobilenetv3"
     assert ort.query_encoder(model, TrainConfig(frames=48), "cnn", tmp_path) is None
     assert "using PyTorch" in caplog.text and not list(tmp_path.glob("*"))
+
+
+def test_export_writes_atomically_without_onnxruntime(tmp_path, monkeypatch):
+    # Runs where onnxruntime and onnx are absent (CI): the exporter is faked, the file handling is real.
+    seen = {}
+
+    def export(module, args, path, **kw):
+        seen.update(shape=tuple(args[0].shape), training=module.training, **kw)
+        open(path, "wb").write(b"onnx")
+
+    monkeypatch.setattr(torch.onnx, "export", export)
+    out = ort.export_imitation(_model(), 32, 48, tmp_path / "cache" / "m.onnx")
+    assert out.read_bytes() == b"onnx" and [p.name for p in out.parent.iterdir()] == ["m.onnx"]
+    assert seen["shape"] == (1, 32, 48) and not seen["training"] and seen["input_names"] == ["mel"]
+    assert seen["dynamic_axes"]["mel"] == {0: "batch"} and seen["dynamo"] is False
