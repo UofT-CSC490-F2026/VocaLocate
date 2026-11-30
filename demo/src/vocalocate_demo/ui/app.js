@@ -207,13 +207,20 @@ function applyStatus(st) {
   if (S.restartNotice === "booting" && st.boot && st.boot.state === "ready") { S.restartNotice = false; showNotice(""); }
   const textNow = textReady(), textBefore = prev ? prev.text_state === "ready" || (prev.text && !prev.text_state) : false;
   // A rescan may complete before the first poll, so also track requests explicitly.
-  let refreshSearch = false;
+  let refreshSearch = false, refreshText = false;
   for (const name of S.rescans) if (!st.libraries.some((lib) => lib.name === name)) S.rescans.delete(name);
   for (const lib of st.libraries) {
     if (!S.rescans.has(lib.name) || (lib.state !== "ready" && lib.state !== "error")) continue;
     if (lib.state === "ready" && lib.name === S.lib && S.query && !canSearch()) continue;
     S.rescans.delete(lib.name);
     if (lib.name === S.lib && lib.state === "ready" && S.query && canSearch()) refreshSearch = true;
+    if (lib.name === S.lib && lib.state === "ready" && textMode()) refreshText = true;
+  }
+  if (refreshText) {
+    // Text results carry ids (positions) in the old index: re-run the text search on the new one,
+    // and drop the selection, since the same id may now name another file.
+    S.sel = -1;
+    textSearch(false);
   }
   if (refreshSearch) {
     // The query hasn't changed, but its candidate index has; bypass signature deduplication.
@@ -1118,7 +1125,7 @@ function dropTextSearch() {
 function planBy(p) { return p.source === "user" ? "your plan" : p.source.startsWith("llm:") ? p.source.slice(4) : "rules"; }
 function planSource(p) {
   if (p.source === "user") return "your edit";
-  if (p.source.startsWith("llm:")) return `query agent (${p.source.slice(4)})`;
+  if (p.source.startsWith("llm:")) return `LLM rewrite (${p.source.slice(4)})`;
   return p.source === "fallback" ? "built-in rules (fallback)" : "built-in rules";
 }
 function splitList(s, sep) { return s.split(sep).map((x) => x.trim()).filter(Boolean); }

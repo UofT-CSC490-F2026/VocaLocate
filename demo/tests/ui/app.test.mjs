@@ -1041,7 +1041,7 @@ test("the setup gate takes focus once and the app ignores keys while hidden", as
   app.close();
 });
 
-// ------------------------------------------------------------------ text search and the query agent
+// ------------------------------------------------------------------ text search and the LLM query-rewriting workflow
 const PLAN = (extra = {}) => ({
   plan: { captions: ["a sword swishing through air"], keywords: ["whoosh", "sword"], negative: ["music"], hint: "whoosh" },
   source: "llm:local", ms: 840, cached: false, ...extra,
@@ -1078,7 +1078,7 @@ test("typing searches by text at once, then swaps in the refined results and sho
   assert.match(app.$("#r-sum").textContent, /^2 of 3 files in SFX, 3 ms, “sword whoosh”, refined by local$/);
   assert.equal(app.$("#t-plan").hidden, false);
   assert.equal(app.$(".t-plan-text").textContent, "Searched for: a sword swishing through air · keywords: whoosh, sword · excluding: music");
-  assert.equal(app.$(".t-plan-meta .note").textContent, "query agent (local) · 840 ms");
+  assert.equal(app.$(".t-plan-meta .note").textContent, "LLM rewrite (local) · 840 ms");
   assert.equal(app.$(".t-plan-err"), null);
   const scores = [...app.w.document.querySelectorAll("#r-list .score")].map((s) => s.title);
   assert.deepEqual(scores, ["fused 0.033, sound match 0.410, file name matches", "fused 0.016"]);
@@ -1093,6 +1093,29 @@ test("typing searches by text at once, then swaps in the refined results and sho
   key(app, { key: "Enter" }, app.$("#tq"));
   await flush();
   assert.equal(textCalls(app).length, 3);
+  app.close();
+});
+
+test("a finished rescan of the library re-runs the text search (old ids name other files now)", async () => {
+  const app = await boot({ routes: { ...searchRoute, "POST /api/text-search": textRoute } });
+  type(app, "sword whoosh");
+  await wait(250);
+  await flush();
+  assert.equal(textCalls(app).length, 2);
+  app.ev("S.sel = 1");
+  const voice = app.calls.filter((c) => c.url === "/api/search").length;
+  app.ev(`S.rescans.add('SFX'); S.statusKey = ''; applyStatus(${JSON.stringify({ ...READY(), libraries: [{ ...READY().libraries[0], state: "indexing" }] })})`);
+  await flush();
+  assert.equal(textCalls(app).length, 2); // still indexing: the old index (and its ids) is still served
+  app.ev(`applyStatus(${JSON.stringify(READY())})`);
+  await wait(10);
+  await flush();
+  const calls = textCalls(app);
+  assert.equal(calls.length, 4);
+  assert.deepEqual([calls[2].body.refine, calls[3].body.refine], [false, true]);
+  assert.equal(app.ev("S.sel"), -1); // the old selection's id is not carried over
+  assert.equal(app.ev("S.rescans.has('SFX')"), false);
+  assert.equal(app.calls.filter((c) => c.url === "/api/search").length, voice); // no voice search in text mode
   app.close();
 });
 

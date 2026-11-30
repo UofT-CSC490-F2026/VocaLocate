@@ -1,9 +1,14 @@
-"""The query agent: an LLM turns a free-form text request into a structured search plan.
+"""The LLM query-rewriting workflow ("query agent" in code): a language model turns a typed request
+into a structured search plan.
+
+Strictly this is a workflow, not an autonomous agent: one structured LLM call per query, with fixed
+code around it (validation, one retry, cache, timeout, rules fallback). The model chooses no tools
+and never sees results. Identifiers keep the name "agent" (QueryAgent, `agent` in the JSON replies).
 
 "the whoosh when a sword swings past, no music" is a poor CLAP query and a poor
 file-name query: CLAP was trained on audio captions ("a sword swishing through
 the air") and SFX file names use a few nouns and onomatopoeia ("swoosh",
-"whoosh", "swish"). The agent asks a language model for a plan that serves both:
+"whoosh", "swish"). The workflow asks a language model for a plan that serves both:
 
     {"captions": [2-4 CLAP-style audio captions],
      "keywords": [file-name words, synonyms included],
@@ -11,28 +16,37 @@ the air") and SFX file names use a few nouns and onomatopoeia ("swoosh",
      "hint": "one to three words, usable as a voice-search hint"}
 
 The output is constrained to that JSON schema where the backend supports it
-(OpenAI-compatible `response_format: json_schema`, a forced Anthropic tool call;
-the local model gets the schema in the prompt and its reply is prefilled with
-"{"), then validated here, so a malformed plan never reaches retrieval. A bad
-reply is retried once; any error or a timeout falls back to the deterministic
-"rules" plan (stopwords stripped, a small sound-synonym lexicon). Plans are
-cached per query string.
+(OpenAI-compatible `response_format: json_schema`, Anthropic structured outputs
+`output_config.format`; the local model gets the schema in the prompt and its reply
+is prefilled with "{"), then validated here, so a malformed plan never reaches
+retrieval. A reply that is not a valid plan is retried once (the retry is told what
+was wrong); a transport error or a timeout is not retried. Any failure falls back to
+the deterministic "rules" plan (stopwords stripped, a small sound-synonym lexicon).
+Plans are cached per query string (LRU).
+
+Privacy: the only thing a backend receives is the text the user typed (plus the fixed
+system prompt and worked example, and on a retry the validation message about the
+model's own reply). File names, paths, folder names and audio never go to the model:
+retrieval over the library happens afterwards, on this machine. The remote backends
+(openai pointed at a non-local URL, anthropic) are off unless explicitly configured.
 
 Speed is the point of the design (course feedback: a search bar loses to
 Spotlight if it is slow). The plan never blocks the first results: the app
 answers with the raw query first (textsearch.py, stage 1) and only the separate
-refine call waits for the agent, bounded by a hard timeout.
+refine call waits for the model, bounded by a hard timeout.
 
-Backends, chosen with VOCALOCATE_LLM_BACKEND (no hosts or keys live in the repo):
+Backends, chosen with environment variables only (no hosts or keys live in the repo):
 * "openai": any OpenAI-compatible /v1/chat/completions server (Ollama, vLLM,
   LM Studio, llama.cpp). VOCALOCATE_LLM_URL is the base URL ending in /v1,
   VOCALOCATE_LLM_MODEL the model name, VOCALOCATE_LLM_KEY an optional bearer key.
-* "anthropic": the Claude Messages API, if ANTHROPIC_API_KEY is set
-  (VOCALOCATE_ANTHROPIC_MODEL, default claude-haiku-5-5).
+  Used by default when VOCALOCATE_LLM_URL is set.
+* "anthropic": the Claude Messages API. Only when VOCALOCATE_LLM_BACKEND=anthropic is set
+  explicitly (an ANTHROPIC_API_KEY that happens to be in the environment never switches
+  it on); needs ANTHROPIC_API_KEY (VOCALOCATE_ANTHROPIC_MODEL, default claude-haiku-5-5).
 * "local": a small Hugging Face instruct model run with transformers
   (VOCALOCATE_LOCAL_LLM, default Qwen/Qwen2.5-0.5B-Instruct; VOCALOCATE_LLM_DEVICE
   auto/cpu/cuda, default cpu). Optional and loaded lazily on first use.
-* "rules": no model at all. The default when nothing else is configured.
+* "rules": no model at all. The default when VOCALOCATE_LLM_BACKEND and VOCALOCATE_LLM_URL are unset.
 * "fake": canned replies for tests.
 Standard library only (urllib), so no SDK is needed for any backend.
 """
@@ -68,6 +82,9 @@ PLAN_SCHEMA = {
     "required": ["captions", "keywords", "negative", "hint"],
     "additionalProperties": False,
 }
+# Anthropic structured outputs reject array-size constraints; validate_plan enforces the limits.
+ANTHROPIC_SCHEMA = {**PLAN_SCHEMA, "properties": {
+    k: {kk: vv for kk, vv in v.items() if kk not in ("minItems", "maxItems")} for k, v in PLAN_SCHEMA["properties"].items()}}
 
 SYSTEM_PROMPT = (
     "You turn a request for a sound effect into a search plan for a sound library. Reply with one JSON "
@@ -89,6 +106,10 @@ EXAMPLE_PLAN = {
 
 
 # -- the plan --------------------------------------------------------------------------------------
+class PlanError(ValueError):
+    """The model's reply is not a valid plan (the only failure worth a retry)."""
+
+
 @dataclass
 class QueryPlan:
     captions: list[str]
@@ -102,7 +123,7 @@ class QueryPlan:
 
 def _strings(value, name: str, limit: int, lower: bool = False) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-        raise ValueError(f"{name} must be a list of strings")
+        raise PlanError(f"{name} must be a list of strings")
     out = []
     for v in value:
         v = " ".join(v.split()[:MAX_WORDS])
@@ -113,20 +134,20 @@ def _strings(value, name: str, limit: int, lower: bool = False) -> list[str]:
 
 
 def validate_plan(obj) -> QueryPlan:
-    """Check a decoded reply against PLAN_SCHEMA and normalise it. Raises ValueError with the reason."""
+    """Check a decoded reply against PLAN_SCHEMA and normalise it. Raises PlanError with the reason."""
     if not isinstance(obj, dict):
-        raise ValueError("the plan must be a JSON object")
+        raise PlanError("the plan must be a JSON object")
     missing = [k for k in PLAN_SCHEMA["required"] if k not in obj]
     if missing:
-        raise ValueError(f"the plan is missing {', '.join(missing)}")
+        raise PlanError(f"the plan is missing {', '.join(missing)}")
     extra = sorted(set(obj) - set(PLAN_SCHEMA["properties"]))
     if extra:
-        raise ValueError(f"the plan has unknown fields {', '.join(extra)}")
+        raise PlanError(f"the plan has unknown fields {', '.join(extra)}")
     if not isinstance(obj["hint"], str):
-        raise ValueError("hint must be a string")
+        raise PlanError("hint must be a string")
     captions = _strings(obj["captions"], "captions", MAX_CAPTIONS)
     if not captions:
-        raise ValueError("the plan needs at least one caption")
+        raise PlanError("the plan needs at least one caption")
     # Keywords are matched against single file-name tokens, so multi-word keywords are split.
     words = [w for k in _strings(obj["keywords"], "keywords", 10 * MAX_KEYWORDS, lower=True) for w in tokens(k)]
     return QueryPlan(
@@ -141,11 +162,11 @@ def parse_plan(text: str) -> QueryPlan:
     """The plan in a model reply: the outermost {...} (models like to wrap JSON in prose or fences)."""
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
-        raise ValueError("the reply has no JSON object")
+        raise PlanError("the reply has no JSON object")
     try:
         obj = json.loads(text[start : end + 1])
     except json.JSONDecodeError as exc:
-        raise ValueError(f"the reply is not valid JSON ({exc.msg})") from exc
+        raise PlanError(f"the reply is not valid JSON ({exc.msg})") from exc
     return validate_plan(obj)
 
 
@@ -212,6 +233,8 @@ for _group in SYNONYMS:
         _SYN.setdefault(_w, set()).update(_group)
 
 _SPLIT = re.compile(r"[^a-z0-9]+")
+_CLAUSE_MARKS = frozenset(",.;:!?()")
+_CLAUSE = re.compile(r"[a-z0-9]+|[,.;:!?()]")
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])")
 
 
@@ -230,9 +253,15 @@ def tokens(text: str) -> list[str]:
 
 def rules_plan(text: str) -> QueryPlan:
     """Deterministic rewrite: content words (minus stopwords), negated words, and lexicon synonyms."""
-    raw = [w for w in _SPLIT.split(str(text).lower()) if w and not w.isdigit()]
-    content, negative, negate = [], [], 0
-    for w in raw:
+    raw, content, negative, negate = [], [], [], 0
+    # A negation reaches at most the next two content words of its own clause: "no music, dog barking".
+    for w in _CLAUSE.findall(str(text).lower()):
+        if w in _CLAUSE_MARKS:
+            negate = 0
+            continue
+        if w.isdigit():
+            continue
+        raw.append(w)
         if w in NEGATORS:
             negate = 2  # "no music", "without any voices": the next content word or two are unwanted
             continue
@@ -330,7 +359,8 @@ class OpenAIBackend:
 
 
 class AnthropicBackend:
-    """Claude via the Messages API. The plan is a forced tool call, so its input is schema-shaped JSON."""
+    """Claude via the Messages API with structured outputs (`output_config.format`), so the reply text is
+    schema-shaped JSON. No sampling parameters (current models reject non-default ones), low effort."""
 
     name = "anthropic"
 
@@ -340,16 +370,14 @@ class AnthropicBackend:
     def plan(self, text: str, error: str | None, timeout: float) -> QueryPlan:
         msgs = _messages(text, error)
         body = {
-            "model": self.model, "max_tokens": 400, "temperature": 0, "system": msgs[0]["content"],
-            "messages": msgs[1:],
-            "tools": [{"name": "query_plan", "description": "Record the search plan.", "input_schema": PLAN_SCHEMA}],
-            "tool_choice": {"type": "tool", "name": "query_plan"},
+            "model": self.model, "max_tokens": 1024, "system": msgs[0]["content"], "messages": msgs[1:],
+            "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": ANTHROPIC_SCHEMA}},
         }
         out = _post_json(self.url, body, {"x-api-key": self.key, "anthropic-version": "2023-06-01"}, timeout)
         for block in out.get("content") or []:
-            if block.get("type") == "tool_use":
-                return validate_plan(block.get("input"))
-        raise ValueError("Claude's reply has no plan")
+            if block.get("type") == "text":
+                return parse_plan(block.get("text") or "")
+        raise PlanError(f"Claude's reply has no plan (stop_reason {out.get('stop_reason')})")
 
 
 class LocalBackend:
@@ -403,25 +431,29 @@ class LocalBackend:
         for text, reply in zip(texts, self.generate([self._prompt(t, None) for t in texts])):
             try:
                 out.append(parse_plan(reply))
-            except ValueError as exc:
+            except PlanError as exc:
                 try:
                     out.append(parse_plan(self.generate([self._prompt(text, str(exc))])[0]))
-                except ValueError:
+                except PlanError:
                     out.append(None)
         return out
 
 
 def make_backend(name: str | None = None, env=None):
     """The backend named by `name` or VOCALOCATE_LLM_BACKEND; unset means openai if VOCALOCATE_LLM_URL is set,
-    else anthropic if ANTHROPIC_API_KEY is set, else rules."""
+    else rules. The Claude API is never chosen implicitly: an ANTHROPIC_API_KEY that happens to be set
+    (other tools use it) must not start sending the user's queries off the device."""
     env = os.environ if env is None else env
     name = (name or env.get("VOCALOCATE_LLM_BACKEND") or "").strip().lower()
     if not name:
-        name = "openai" if env.get("VOCALOCATE_LLM_URL") else "anthropic" if env.get("ANTHROPIC_API_KEY") else "rules"
+        name = "openai" if env.get("VOCALOCATE_LLM_URL") else "rules"
     if name == "openai":
-        if not env.get("VOCALOCATE_LLM_URL"):
+        url = env.get("VOCALOCATE_LLM_URL") or ""
+        if not url:
             raise ValueError("the openai backend needs VOCALOCATE_LLM_URL (an OpenAI-compatible base URL ending in /v1)")
-        return OpenAIBackend(env["VOCALOCATE_LLM_URL"], env.get("VOCALOCATE_LLM_MODEL") or "default",
+        if not url.lower().startswith(("http://", "https://")):
+            raise ValueError("VOCALOCATE_LLM_URL must start with http:// or https://")
+        return OpenAIBackend(url, env.get("VOCALOCATE_LLM_MODEL") or "default",
                              env.get("VOCALOCATE_LLM_KEY") or None)
     if name == "anthropic":
         if not env.get("ANTHROPIC_API_KEY"):
@@ -466,6 +498,7 @@ class QueryAgent:
         self.cache: OrderedDict[str, QueryPlan] = OrderedDict()
         self._lock = threading.Lock()
         self._pending: dict[str, object] = {}
+        self._waiting: dict[str, int] = {}  # keys a plan() call is blocked on: never cancelled as stale
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="query-agent")
 
     @property
@@ -491,13 +524,14 @@ class QueryAgent:
                 self.cache.popitem(last=False)
 
     def _run(self, text: str, key: str) -> QueryPlan:
-        """Backend call with one retry (the retry is told what was wrong). Caches the plan."""
+        """Backend call, retried once if the reply was not a valid plan. The retry is told what was wrong
+        (the validation message only, never local error text). Transport errors are not retried. Caches the plan."""
         try:
             try:
                 plan = self.backend.plan(text, None, self.timeout)
-            except Exception as exc:
-                log.info("query plan attempt 1 failed: %s", exc)
-                plan = self.backend.plan(text, f"{type(exc).__name__}: {exc}", self.timeout)
+            except PlanError as exc:
+                log.info("query plan attempt 1 was invalid: %s", exc)
+                plan = self.backend.plan(text, str(exc), self.timeout)
             self._remember(key, plan)
             return plan
         finally:
@@ -507,10 +541,11 @@ class QueryAgent:
     def _submit(self, text: str, key: str):
         """The pending call for `key`, started if needed. Latest wins: queued calls for other texts
         (stale prefixes of what the user is typing) are cancelled, so the final text never waits
-        behind them. Calls already running finish and still fill the cache."""
+        behind them; a text some plan() call is waiting for is never cancelled. Calls already
+        running finish and still fill the cache."""
         with self._lock:
             for other, f in list(self._pending.items()):
-                if other != key and f.cancel():
+                if other != key and other not in self._waiting and f.cancel():
                     del self._pending[other]
             fut = self._pending.get(key)
             if fut is None:
@@ -533,6 +568,8 @@ class QueryAgent:
             return PlanResult(hit, f"llm:{self.name}", 1000 * (time.perf_counter() - t0), cached=True)
         if self.name == "rules":
             return PlanResult(rules_plan(text), "rules", 1000 * (time.perf_counter() - t0))
+        with self._lock:
+            self._waiting[key] = self._waiting.get(key, 0) + 1
         try:
             plan = self._submit(text, key).result(timeout=self.timeout)
             return PlanResult(plan, f"llm:{self.name}", 1000 * (time.perf_counter() - t0))
@@ -540,6 +577,11 @@ class QueryAgent:
             error = f"the {self.name} model took longer than {self.timeout:g} s"
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
+        finally:
+            with self._lock:
+                self._waiting[key] -= 1
+                if not self._waiting[key]:
+                    del self._waiting[key]
         log.info("query plan fell back to rules: %s", error)
         return PlanResult(rules_plan(text), "fallback", 1000 * (time.perf_counter() - t0), error=error)
 

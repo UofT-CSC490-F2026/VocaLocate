@@ -1,5 +1,5 @@
 """Text-only search (textsearch.py) and its app wiring: BM25, RRF, the ranked lists, the library's CLAP
-audio vectors, AppState.text_search / query agent / voice hint, and the HTTP routes."""
+audio vectors, AppState.text_search / the LLM query-rewriting workflow / voice hint, and the HTTP routes."""
 
 import base64
 import json
@@ -157,27 +157,43 @@ def test_clap_audio_background_job(tmp_path, monkeypatch, caplog):
     gate, calls = threading.Event(), []
 
     def slow(cfg, library, index, clap, lock=None):
-        calls.append((library, lock is state.wh_lock))
+        # The job holds the CLAP embedding lock (shared with the voice search's hint scores).
+        calls.append((library, lock is state.wh_lock, state.clap_embed_lock.locked()))
         gate.wait(10)
         index._clap_audio = (clap.version, "vectors")
 
     monkeypatch.setattr(ts, "library_clap_audio", slow)
-    assert state._clap_audio("demo", idx) is None  # starts the job
-    assert state._clap_audio("demo", idx) is None  # already running
+    reading = (None, "the text model is still reading this library")
+    assert state._clap_audio("demo", idx) == reading  # starts the job
+    assert state._clap_audio("demo", idx) == reading  # already running
     gate.set()
     assert _wait(lambda: not state._clap_jobs)
-    assert calls == [("demo", True)]
-    assert state._clap_audio("demo", idx) == "vectors"
-    # A stale version restarts the job; a failure is logged and the job slot freed.
+    assert calls == [("demo", True, True)]
+    assert state._clap_audio("demo", idx) == ("vectors", None)
+    # No clip with audio: said so, not "still reading" forever.
+    idx._clap_audio = (state.clap.version, None)
+    assert state._clap_audio("demo", idx) == (None, "the text model has no audio for this library yet")
+    # A stale version restarts the job; a failure is logged, remembered on the index (no restart on
+    # every keystroke) and the job slot freed.
     state.clap = SimpleNamespace(version="new")
+    broken_calls = []
 
     def broken(*a, **k):
+        broken_calls.append(1)
         raise RuntimeError("no warehouse")
 
     monkeypatch.setattr(ts, "library_clap_audio", broken)
-    assert state._clap_audio("demo", idx) is None
-    assert _wait(lambda: not state._clap_jobs)
+    assert state._clap_audio("demo", idx) == reading
+    assert _wait(lambda: not state._clap_jobs and getattr(idx, "_clap_failed", None))
     assert _wait(lambda: "CLAP embedding of demo failed" in caplog.text)
+    vec, why = state._clap_audio("demo", idx)
+    assert vec is None and why == ("the text model could not read this library (RuntimeError: no warehouse); "
+                                   "rescan it to retry")
+    assert broken_calls == [1]
+    # A newer CLAP version tries again.
+    state.clap = SimpleNamespace(version="newer")
+    assert state._clap_audio("demo", idx) == reading
+    assert _wait(lambda: not state._clap_jobs and len(broken_calls) == 2)
 
 
 def test_text_search_without_clap(tmp_path):
@@ -192,13 +208,18 @@ def test_text_search_without_clap(tmp_path):
     assert out["stage"] == "instant" and out["query"] == "dog bark" and out["agent"] == "rules"
     assert out["lists"] == ["lexical"] and out["note"] == "the text model is off; matching file names only"
     assert out["results"][0]["name"] == "Dog_Bark.wav" and out["results"][0]["lexical"] is True
-    assert len(out["results"]) == 2 and "plan" not in out and "clap_score" not in out["results"][0]
+    # Only files that match are returned: no padding with arbitrary non-matches.
+    assert len(out["results"]) == 1 and "plan" not in out and "clap_score" not in out["results"][0]
     assert out["searched"] == 4 and out["folders"] == state.libraries["demo"].folders
+    assert len(state.text_search("demo", "door or dog", k=0)["results"]) == 1  # k is at least 1
     lex = idx._lexical
     state.text_state = "loading"
-    out = state.text_search("demo", "123", k=0)  # no tokens: no lists at all
-    assert out["lists"] == [] and len(out["results"]) == 1 and out["results"][0]["lexical"] is False
+    out = state.text_search("demo", "123", k=5)  # no tokens: no lists at all, so nothing matches
+    assert out["lists"] == [] and out["results"] == []
     assert out["note"].startswith("the text model is still loading") and idx._lexical is lex
+    # A negated word is not a positive file-name term: "no music" must not find the Music folder.
+    assert [r["name"] for r in state.text_search("demo", "piano, no music")["results"]] == ["Piano_Loop.wav"]
+    assert state.text_search("demo", "no music")["results"] == []
 
 
 def test_text_search_with_clap_stages(tmp_path, monkeypatch):
@@ -218,7 +239,8 @@ def test_text_search_with_clap_stages(tmp_path, monkeypatch):
     by_name = {r["name"]: r for r in out["results"]}
     assert by_name["Sword_Swing_Whoosh_03.wav"]["rank"] == 1
     assert by_name["Sword_Swing_Whoosh_03.wav"]["clap_score"] == pytest.approx(1.0)
-    assert "clap_score" not in by_name["door_creak.wav"]
+    # The clip the warehouse no longer has is in no positive list, so it is not returned at all.
+    assert "door_creak.wav" not in by_name and len(out["results"]) == 3
     # Stage 2: the agent's plan (prefetched by stage 1), then a user-edited plan.
     assert _wait(lambda: state._query_agent.cached("sword whoosh") is not None)
     out = state.text_search("demo", "sword whoosh", refine=True)
@@ -278,3 +300,106 @@ def test_http_text_search_and_hint_agent(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# -- review fixes: configuration, privacy, re-index alignment --------------------------------------------
+@pytest.mark.parametrize("raw", ["abc", "0", "-3", "inf", "nan"])
+def test_a_bad_timeout_falls_back_to_8_s_and_status_still_works(tmp_path, monkeypatch, raw):
+    monkeypatch.setenv("VOCALOCATE_LLM_TIMEOUT", raw)
+    state, _ = _state(tmp_path)
+    assert state.query_agent().timeout == 8.0
+    st = state.status()["agent"]
+    assert st["backend"] == "rules" and "VOCALOCATE_LLM_TIMEOUT must be a positive number" in st["error"]
+    monkeypatch.setenv("VOCALOCATE_LLM_BACKEND", "gpt")
+    state2, _ = _state(tmp_path)
+    error = state2.status()["agent"]["error"]
+    assert error.startswith("unknown LLM backend") and "VOCALOCATE_LLM_TIMEOUT" in error
+
+
+def test_only_the_typed_text_ever_reaches_a_remote_llm(tmp_path, monkeypatch):
+    """Privacy: file names, folders and paths of the library must never be sent to the model, on any
+    path (instant prefetch, refine, the retry after an invalid reply, the voice-search hint)."""
+    from vocalocate_demo import query_agent as qa
+
+    canary = "ZQX_canary_secret"
+    paths = [f"/home/u/{canary}_folder/{canary}_sword_whoosh.wav", f"/home/u/{canary}_folder/dog_bark.wav"]
+    sent = []
+
+    class _Resp:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def read(self):
+            return json.dumps(self.payload).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    replies = iter(["not json"] + [json.dumps({"captions": ["a sword swishing"], "keywords": ["sword"],
+                                               "negative": [], "hint": "sword"})] * 10)
+
+    def fake_urlopen(req, timeout):
+        sent.append((req.full_url, req.data.decode(), dict(req.header_items())))
+        return _Resp({"choices": [{"message": {"content": next(replies)}}]})
+
+    monkeypatch.setattr(qa.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setenv("VOCALOCATE_LLM_URL", "https://llm.example/v1")
+    state, _ = _state(tmp_path, paths=paths)
+    assert state.query_agent().name == "openai"
+    out = state.text_search("demo", "the sword whoosh please")
+    assert canary in json.dumps(out)  # the results do show the user their own files, locally
+    out = state.text_search("demo", "the sword whoosh please", refine=True)
+    assert out["plan"]["source"] == "llm:openai"
+    state.voice_hint("a sword whoosh in a big empty hall")
+    assert _wait(lambda: state.query_agent().cached("a sword whoosh in a big empty hall") is not None)
+    state.query_agent()._pool.shutdown(wait=True)
+    assert len(sent) >= 3 and any("That reply was not a valid plan" in body for _, body, _ in sent)
+    for url, body, headers in sent:
+        assert url == "https://llm.example/v1/chat/completions"
+        assert canary not in body and canary not in json.dumps(headers) and "/home/u" not in body
+        user_texts = [m["content"] for m in json.loads(body)["messages"] if m["role"] == "user"]
+        assert user_texts[-1] in ("the sword whoosh please", "a sword whoosh in a big empty hall") or \
+            user_texts[-1].startswith("That reply was not a valid plan")
+
+
+def test_a_reindexed_library_never_reuses_the_old_index_clap_vectors(tmp_path, monkeypatch):
+    """The A5 bug class: after a re-index the clip order changes; text scores must follow the new order."""
+    clap = _Clap()
+    state, old = _state(tmp_path, clap)
+    old._clap_audio = (clap.version, (np.array([[1, 0], [0, 1], [0, 1], [0, 1]], np.float32), np.ones(4, bool)))
+    out = state.text_search("demo", "sword")
+    assert out["results"][0]["name"] == "Sword_Swing_Whoosh_03.wav" and out["results"][0]["id"] == 0
+    # Re-index: a new index object, same files in another order (a file was added in front, one deleted).
+    new_paths = ["lib/Animals/Cat_Meow.wav", "lib/Animals/Dog_Bark.wav", "lib/Weapons/Sword_Swing_Whoosh_03.wav"]
+    jobs = []
+    monkeypatch.setattr(ts, "library_clap_audio", lambda cfg, library, index, clap, lock=None: jobs.append(index))
+    new = _index(new_paths)
+    with state.lock:
+        state.libraries["demo"].indexes = {"metadata": new}
+    out = state.text_search("demo", "sword")
+    # The old index's vectors are not used: the new index is embedded in the background, names only meanwhile.
+    assert out["lists"] == ["lexical"] and out["note"].startswith("the text model is still reading")
+    assert _wait(lambda: jobs == [new])
+    new._clap_audio = (clap.version, (np.array([[0, 1], [0, 1], [1, 0]], np.float32), np.ones(3, bool)))
+    state._clap_jobs.clear()
+    out = state.text_search("demo", "sword")
+    top = out["results"][0]
+    assert top["name"] == "Sword_Swing_Whoosh_03.wav" and top["id"] == 2 and top["clap_score"] == pytest.approx(1.0)
+    assert state.library_file("demo", top["id"]).name == top["name"]
+    for r in out["results"]:
+        assert state.library_file("demo", r["id"]).name == r["name"]
+
+
+def test_voice_hint_scores_and_the_background_job_take_the_same_embedding_lock(tmp_path, monkeypatch):
+    clap = _Clap()
+    state, idx = _state(tmp_path, clap)
+    held = []
+    monkeypatch.setattr(app_mod, "text_scores", lambda *a, **k: held.append(state.clap_embed_lock.locked())
+                        or np.zeros(len(idx.clip_ids), np.float32))
+    monkeypatch.setattr(app_mod, "embed_query", lambda *a, **k: np.zeros(1, np.float32), raising=False)
+    monkeypatch.setattr(state, "model", lambda name: (None, None, "v1"))
+    out = state.search("demo", "metadata", b"RIFF", "sword", 2)
+    assert held == [True] and out["text"] == "sword"

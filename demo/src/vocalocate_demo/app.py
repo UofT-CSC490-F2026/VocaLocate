@@ -185,6 +185,9 @@ class AppState:
         self.wh_lock = threading.RLock()  # warehouse reads vs the warehouse rebuild after a scan
         self.settings_lock = threading.RLock()  # settings read-modify-write from request threads
         self.clap_lock = threading.Lock()  # at most one CLAP load starts
+        # CLAP audio embedding of a library (voice-search hints, text search's background job): one at a
+        # time, so two threads never embed the same clips twice or write the same lake part at once.
+        self.clap_embed_lock = threading.Lock()
         self.libraries: dict[str, Library] = {}
         self.models: dict[str, tuple] = {}
         self.query_cache: dict[tuple[str, str], np.ndarray] = {}
@@ -601,7 +604,8 @@ class AppState:
             key = text.lower()
             scores_text = idx.text_score_cache.get(key)
             if scores_text is None:
-                scores_text = text_scores(self.cfg, library, idx, text, self.clap, lock=self.wh_lock)
+                with self.clap_embed_lock:
+                    scores_text = text_scores(self.cfg, library, idx, text, self.clap, lock=self.wh_lock)
                 idx.text_score_cache[key] = scores_text
             else:
                 reused.append("text scores")
@@ -632,18 +636,30 @@ class AppState:
             out["text_ignored"] = ignored
         return out
 
-    # -- text-only search and the query agent (textsearch.py, query_agent.py) -------------------------
+    # -- text-only search and the LLM query-rewriting workflow (textsearch.py, query_agent.py) -------
     def query_agent(self):
-        """The query agent, built on first use from VOCALOCATE_LLM_* (a misconfiguration falls back to rules)."""
+        """The query-rewriting workflow, built on first use from VOCALOCATE_LLM_* (a misconfiguration
+        falls back to rules, or to the default timeout, and says so in `agent_error`)."""
         with self.settings_lock:
             if getattr(self, "_query_agent", None) is None:
                 from .query_agent import QueryAgent, RulesBackend, make_backend
 
+                errors = []
                 try:
-                    backend, self.agent_error = make_backend(), ""
+                    backend = make_backend()
                 except ValueError as exc:
-                    backend, self.agent_error = RulesBackend(), str(exc)
-                self._query_agent = QueryAgent(backend, timeout=float(os.environ.get("VOCALOCATE_LLM_TIMEOUT") or 8))
+                    backend = RulesBackend()
+                    errors.append(str(exc))
+                raw = os.environ.get("VOCALOCATE_LLM_TIMEOUT") or "8"
+                try:
+                    timeout = float(raw)
+                    if not 0 < timeout < float("inf"):
+                        raise ValueError
+                except ValueError:
+                    timeout = 8.0
+                    errors.append(f"VOCALOCATE_LLM_TIMEOUT must be a positive number of seconds, not {raw!r} (using 8 s)")
+                self.agent_error = "; ".join(errors)
+                self._query_agent = QueryAgent(backend, timeout=timeout)
             return self._query_agent
 
     def voice_hint(self, text: str) -> tuple[str, str]:
@@ -661,32 +677,46 @@ class AppState:
         return vec
 
     def _clap_audio(self, library: str, idx: LibraryIndex):
-        """The index's CLAP audio vectors if ready; else start embedding them in the background and return None."""
+        """(vectors, note) for the index. The vectors are cached on the index object itself, so they always
+        follow that index's clip order (a re-index builds a new index and starts over). Not ready yet:
+        start embedding in the background and return (None, why). A failed job is remembered on the
+        index for this CLAP version and not restarted on every keystroke; a rescan retries it."""
         from .textsearch import library_clap_audio
 
+        version = self.clap.version
         hit = getattr(idx, "_clap_audio", None)
-        if hit is not None and hit[0] == self.clap.version:
-            return hit[1]
-        jobs = self.__dict__.setdefault("_clap_jobs", set())
+        if hit is not None and hit[0] == version:
+            return hit[1], (None if hit[1] is not None else "the text model has no audio for this library yet")
+        failed = getattr(idx, "_clap_failed", None)
+        if failed is not None and failed[0] == version:
+            return None, f"the text model could not read this library ({failed[1]}); rescan it to retry"
+        reading = (None, "the text model is still reading this library")
         with self.lock:
+            jobs = self.__dict__.setdefault("_clap_jobs", set())
             if id(idx) in jobs:
-                return None
+                return reading
             jobs.add(id(idx))
+        clap = self.clap
 
         def run():
             try:
-                library_clap_audio(self.cfg, library, idx, self.clap, lock=self.wh_lock)
-            except Exception:
+                with self.clap_embed_lock:
+                    library_clap_audio(self.cfg, library, idx, clap, lock=self.wh_lock)
+            except Exception as exc:
                 log.exception("CLAP embedding of %s failed", library)
+                idx._clap_failed = (clap.version, f"{type(exc).__name__}: {exc}")
             finally:
-                jobs.discard(id(idx))
+                with self.lock:
+                    jobs.discard(id(idx))
 
         threading.Thread(target=run, name=f"clap-{library}", daemon=True).start()
-        return None
+        return reading
 
     def text_search(self, library: str, text: str, k: int = 30, refine: bool = False, plan: dict | None = None) -> dict:
         """Search a library by typed text alone. Stage 1 (refine=False) never calls the LLM; refine uses
-        the agent's plan (or `plan`, one the user edited) for multi-query RRF. See textsearch.py."""
+        the query-rewriting workflow's plan (or `plan`, one the user edited) for multi-query RRF. See
+        textsearch.py. Only clips that some positive list ranks are returned (no padding with non-matches).
+        Nothing from the library (file names, paths) is ever sent to the LLM: it only sees `text`."""
         from .query_agent import validate_plan
         from .textsearch import LexicalIndex, fuse_lists, rank_lists
 
@@ -706,9 +736,9 @@ class AppState:
             note = ("the text model is still loading; matching file names only" if self.text_state == "loading"
                     else "the text model is off; matching file names only")
         else:
-            audio = self._clap_audio(library, idx)
+            audio, why = self._clap_audio(library, idx)
             if audio is None:
-                note = "the text model is still reading this library; matching file names only for now"
+                note = why + "; matching file names only for now"
 
         def clap_scores(q: str):
             if audio is None:
@@ -731,7 +761,12 @@ class AppState:
         fused = fuse_lists(lists, n)
         clap_raw = next((x["scores"] for x in lists if x["name"] == "clap:query"), None)
         lexical = next((x["scores"] for x in lists if x["name"] == "lexical"), np.full(n, -np.inf))
-        top = np.argsort(-fused, kind="stable")[: max(1, min(int(k), n))]
+        ranked = np.zeros(n, dtype=bool)
+        for x in lists:
+            if x["weight"] > 0:
+                ranked |= np.isfinite(x["scores"])
+        order = np.argsort(-fused, kind="stable")
+        top = order[ranked[order]][: max(1, int(k))]
         results = []
         for r, i in enumerate(top):
             h = {"rank": r + 1, "id": int(i), "name": Path(idx.paths[i]).name, "path": idx.paths[i],

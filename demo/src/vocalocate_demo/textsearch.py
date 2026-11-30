@@ -8,11 +8,12 @@ rankings are merged with Reciprocal Rank Fusion:
 * CLAP: the query's CLAP text embedding against the library's cached CLAP audio embeddings
   (one text-encoder pass, about 10-20 ms on a CPU, plus a matrix-vector product).
 
-Stage 2 ("refined"): the query agent's plan (query_agent.py) adds 2-4 CLAP-style captions, each its
+Stage 2 ("refined"): the LLM query-rewriting workflow's plan (query_agent.py) adds 2-4 CLAP-style captions, each its
 own CLAP ranking, and file-name keywords with synonyms for the lexical ranking; the raw query's
 lists stay in. Every list is fused with RRF (k = 60, Cormack et al. 2009): RRF needs no score
 calibration between CLAP cosines and BM25, which live on unrelated scales. Negative terms ("no
-music") enter as negatively weighted lists, so clips that rank high for them are pushed down.
+music") enter as negatively weighted lists, so clips that rank high for them are pushed down, and
+negated words never count as positive file-name terms (in stage 1 the rules rewrite finds them).
 """
 
 from __future__ import annotations
@@ -23,10 +24,11 @@ from pathlib import Path
 
 import numpy as np
 
-from .query_agent import QueryPlan, tokens
+from .query_agent import NEGATORS, QueryPlan, rules_plan, stem, tokens
 
 RRF_K = 60
 NEGATIVE_WEIGHT = 0.5
+_NEGATOR_TOKENS = frozenset(stem(w) for w in NEGATORS)
 
 
 def doc_tokens(path: str) -> list[str]:
@@ -95,7 +97,9 @@ def rank_lists(lex: LexicalIndex | None, clap_scores, query: str, plan: QueryPla
     CLAP is loaded (then the search is lexical only). Each list is {"name", "scores", "weight"}.
     """
     lists = []
-    q_terms = tokens(query)
+    negatives = plan.negative if plan else rules_plan(query).negative
+    unwanted = _NEGATOR_TOKENS | {t for n in negatives for t in tokens(n)}
+    q_terms = [t for t in tokens(query) if t not in unwanted]
     texts = [query] + ([c for c in plan.captions if c.lower() != query.lower()] if plan else [])
     for i, text in enumerate(texts):
         s = clap_scores(text)
@@ -103,7 +107,7 @@ def rank_lists(lex: LexicalIndex | None, clap_scores, query: str, plan: QueryPla
             break
         lists.append({"name": "clap:query" if i == 0 else f"clap:{text}", "scores": s, "weight": 1.0})
     if lex is not None:
-        terms = list(dict.fromkeys(q_terms + (plan.keywords if plan else [])))
+        terms = [t for t in dict.fromkeys(q_terms + (plan.keywords if plan else [])) if t not in unwanted]
         if terms:
             lists.append({"name": "lexical", "scores": lexical_list(lex, terms), "weight": 1.0})
     if plan:

@@ -1,4 +1,4 @@
-"""The query agent (query_agent.py): plan validation, the rules rewrite, every backend offline, and the agent's
+"""The LLM query-rewriting workflow (query_agent.py, "query agent" in code): plan validation, the rules rewrite, every backend offline, and the agent's
 cache, timeout, retry and fallback."""
 
 import json
@@ -13,7 +13,7 @@ import pytest
 
 from vocalocate_demo import query_agent as qa
 from vocalocate_demo.query_agent import (
-    AnthropicBackend, FakeBackend, LocalBackend, OpenAIBackend, PlanResult, QueryAgent, QueryPlan, RulesBackend,
+    AnthropicBackend, FakeBackend, LocalBackend, OpenAIBackend, PlanError, PlanResult, QueryAgent, QueryPlan, RulesBackend,
     make_backend, parse_plan, rules_plan, stem, tokens, validate_plan,
 )
 
@@ -89,6 +89,10 @@ def test_rules_plan():
     # Only stopwords: the first raw words are used (the phrase is the query: one caption); only negators: "sound".
     assert rules_plan("the a").captions == ["the sound of the a"]
     assert rules_plan("no").captions == ["the sound of sound", "sound"]
+    # A negation stops at the end of its clause, so the dog after the comma is wanted.
+    plan = rules_plan("sword whoosh, no music, dog barking 3 times")
+    assert plan.negative == ["music"] and "dog" in plan.keywords and plan.hint == "sword whoosh dog"
+    assert rules_plan("no music; voices").negative == ["music"]
     # Synonym groups overlap ("doors" stems to "door", whose group repeats stemmed words).
     assert rules_plan("doors").keywords[:3] == ["door", "gate"][:3]
 
@@ -165,23 +169,30 @@ def test_openai_backend(monkeypatch):
 
 def test_anthropic_backend(monkeypatch):
     seen = _urlopen(monkeypatch, [
-        {"content": [{"type": "text", "text": "hi"}, {"type": "tool_use", "input": GOOD}]},
-        {"content": None},
+        {"content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": _reply()}]},
+        {"content": None, "stop_reason": "refusal"},
         {"content": [{"type": "text"}]},
-        {"content": [{"type": "tool_use", "input": {"captions": ["x"]}}]},
+        {"content": [{"type": "text", "text": "{\"captions\": [\"x\"]}"}]},
     ])
     backend = AnthropicBackend("k-1", model="claude-x")
     assert backend.plan("sword", None, 3).hint == "sword whoosh"
     req, body, _ = seen[0]
     assert req.full_url == qa.ANTHROPIC_URL
     assert req.get_header("X-api-key") == "k-1" and req.get_header("Anthropic-version") == "2023-06-01"
-    assert body["tool_choice"] == {"type": "tool", "name": "query_plan"}
-    assert body["tools"][0]["input_schema"] == qa.PLAN_SCHEMA and body["system"] == qa.SYSTEM_PROMPT
+    # Structured outputs, no forced tool call and no sampling parameters (current models reject both).
+    assert "tools" not in body and "tool_choice" not in body and "temperature" not in body
+    fmt = body["output_config"]["format"]
+    assert fmt["type"] == "json_schema" and fmt["schema"] == qa.ANTHROPIC_SCHEMA
+    assert body["output_config"]["effort"] == "low"
+    assert "maxItems" not in json.dumps(qa.ANTHROPIC_SCHEMA) and "minItems" not in json.dumps(qa.ANTHROPIC_SCHEMA)
+    assert qa.ANTHROPIC_SCHEMA["required"] == qa.PLAN_SCHEMA["required"]
+    assert body["system"] == qa.SYSTEM_PROMPT
     assert body["model"] == "claude-x" and body["messages"][0]["role"] == "user"
-    for _ in range(2):
-        with pytest.raises(ValueError, match="no plan"):
-            backend.plan("x", None, 1)
-    with pytest.raises(ValueError, match="missing"):
+    with pytest.raises(PlanError, match="no plan .stop_reason refusal"):
+        backend.plan("x", None, 1)
+    with pytest.raises(PlanError, match="no JSON object"):
+        backend.plan("x", None, 1)
+    with pytest.raises(PlanError, match="missing"):
         backend.plan("x", None, 1)
 
 
@@ -276,7 +287,9 @@ def test_make_backend():
     o = make_backend("OpenAI", env={"VOCALOCATE_LLM_URL": "http://h/v1", "VOCALOCATE_LLM_MODEL": "m",
                                     "VOCALOCATE_LLM_KEY": "k"})
     assert (o.model, o.key) == ("m", "k")
-    a = make_backend(env={"ANTHROPIC_API_KEY": "k"})
+    # A stray ANTHROPIC_API_KEY never switches the remote Claude backend on by itself.
+    assert isinstance(make_backend(env={"ANTHROPIC_API_KEY": "k"}), RulesBackend)
+    a = make_backend(env={"VOCALOCATE_LLM_BACKEND": "anthropic", "ANTHROPIC_API_KEY": "k"})
     assert isinstance(a, AnthropicBackend) and a.model == qa.DEFAULT_ANTHROPIC_MODEL
     assert make_backend("anthropic", env={"ANTHROPIC_API_KEY": "k", "VOCALOCATE_ANTHROPIC_MODEL": "c"}).model == "c"
     local = make_backend(env={"VOCALOCATE_LLM_BACKEND": " local "})
@@ -288,6 +301,10 @@ def test_make_backend():
     for name, reason in [("openai", "VOCALOCATE_LLM_URL"), ("anthropic", "ANTHROPIC_API_KEY"), ("gpt", "unknown")]:
         with pytest.raises(ValueError, match=reason):
             make_backend(name, env={})
+    for url in ("file:///etc/passwd", "llm:8080/v1"):
+        with pytest.raises(ValueError, match="http:// or https://"):
+            make_backend(env={"VOCALOCATE_LLM_URL": url})
+    assert make_backend(env={"VOCALOCATE_LLM_URL": "HTTPS://h/v1"}).url == "HTTPS://h/v1"
 
 
 # -- the agent -------------------------------------------------------------------------------------
@@ -327,11 +344,18 @@ def test_agent_retries_once_then_falls_back():
     fake = FakeBackend(["not json", _reply()])
     agent = QueryAgent(fake)
     res = agent.plan("sword")
-    assert res.source == "llm:fake" and fake.calls[1][1].startswith("ValueError: the reply has no JSON")
-    fake.replies = [RuntimeError("a"), RuntimeError("b")]
+    # The retry is told only the validation message about the model's own reply.
+    assert res.source == "llm:fake" and fake.calls[1][1] == "the reply has no JSON object"
+    fake.replies = ["not json", "still not json"]
     res = agent.plan("dog bark")
-    assert res.source == "fallback" and res.error == "RuntimeError: b" and res.plan == rules_plan("dog bark")
-    assert agent.cached("dog bark") is None and not agent._pending
+    assert res.source == "fallback" and res.error == "PlanError: the reply has no JSON object"
+    assert res.plan == rules_plan("dog bark") and agent.cached("dog bark") is None and not agent._pending
+    # A transport error is not retried (it would only double the wait) and its text never reaches the model.
+    fake.calls.clear()
+    fake.replies = [ValueError("unknown url type: 'http://secret-host'"), _reply()]
+    res = agent.plan("cat meow")
+    assert res.source == "fallback" and "secret-host" in res.error and fake.calls == [("cat meow", None)]
+    assert not agent._waiting
 
 
 def test_agent_times_out_and_the_background_call_fills_the_cache():
@@ -409,3 +433,49 @@ def test_latest_text_cancels_queued_stale_prefixes():
     agent._pool.shutdown(wait=True)
     assert [c[0] for c in fake.calls] == ["the sw", "the swor"]
     assert agent.cached("the sw") is not None and agent.cached("the swo") is None
+
+
+def test_a_text_someone_waits_for_is_never_cancelled_as_stale():
+    gate, started = threading.Event(), []
+
+    class Gated(FakeBackend):
+        def plan(self, text, error, timeout):
+            started.append(text)
+            gate.wait(10)
+            return super().plan(text, error, timeout)
+
+    agent = QueryAgent(Gated([_reply(), _reply(), _reply()]), workers=1)
+    agent.prefetch("busy")  # occupies the only worker
+    assert _wait(lambda: started == ["busy"])
+    out = []
+    waiter = threading.Thread(target=lambda: out.append(agent.plan("the refine")))
+    waiter.start()
+    assert _wait(lambda: "the refine" in agent._waiting and "the refine" in agent._pending)
+    agent.prefetch("a newer prefix")  # would cancel a queued stale prefix, but someone waits for this one
+    assert "the refine" in agent._pending
+    gate.set()
+    waiter.join(10)
+    assert out[0].source == "llm:fake" and not agent._waiting
+    agent._pool.shutdown(wait=True)
+
+
+def test_two_callers_waiting_for_the_same_text_share_one_call():
+    gate = threading.Event()
+
+    class Gated(FakeBackend):
+        def plan(self, text, error, timeout):
+            gate.wait(10)
+            return super().plan(text, error, timeout)
+
+    fake = Gated([_reply()])
+    agent = QueryAgent(fake)
+    out = []
+    threads = [threading.Thread(target=lambda: out.append(agent.plan("sword"))) for _ in range(2)]
+    for t in threads:
+        t.start()
+    assert _wait(lambda: agent._waiting.get("sword") == 2)
+    gate.set()
+    for t in threads:
+        t.join(10)
+    assert [r.source for r in out] == ["llm:fake", "llm:fake"] and len(fake.calls) == 1 and not agent._waiting
+    agent._pool.shutdown(wait=True)
