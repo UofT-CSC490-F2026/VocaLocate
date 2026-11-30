@@ -118,6 +118,18 @@ def test_library_clap_audio(tmp_path, monkeypatch):
     assert ts.library_clap_audio(cfg, "o'brien", idx, clap2) is None and len(sql) == 2
 
 
+
+def test_library_clap_audio_reuses_index_time_matrix(tmp_path, monkeypatch):
+    """warm_text builds index.clap at index time; text search must reuse it, not re-read the library."""
+    from vocalocate_demo.search import ClapAudio
+
+    monkeypatch.setattr(warehouse, "query", lambda *a, **k: (_ for _ in ()).throw(AssertionError("re-read")))
+    idx, clap = _index(), _Clap()
+    idx.clap = ClapAudio(np.array([[3.0, 4.0], [5.0, 6.0]], np.float32), np.array([1, 3]), clap.version)
+    vectors, present = ts.library_clap_audio(PipelineConfig(lake_root=tmp_path), "demo", idx, clap)
+    assert present.tolist() == [False, True, False, True]
+    assert vectors.tolist() == [[0, 0], [3, 4], [0, 0], [5, 6]]
+
 # -- AppState ------------------------------------------------------------------------------------------
 def _state(tmp_path, clap=None, paths=PATHS):
     state = AppState(PipelineConfig(lake_root=tmp_path / "lake"), "sfx_meta", clap=clap)

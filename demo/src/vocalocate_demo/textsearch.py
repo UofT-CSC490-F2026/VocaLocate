@@ -128,32 +128,24 @@ def fuse_lists(lists: list[dict], n: int) -> np.ndarray:
 def library_clap_audio(cfg, library: str, index, clap, lock=None) -> tuple[np.ndarray, np.ndarray] | None:
     """(vectors, present) CLAP audio embeddings in the index's clip order, or None if no clip has one.
 
-    Embeddings come from the lake's cached `library_<name>__clap` part (shared with the voice
-    search's hints; only uncached clips are embedded). `present` masks clips the warehouse still
-    has: during a re-index the old index may hold deleted files, which are then left out of the
-    CLAP ranking. The result is kept on the index object, so it is computed once per index.
+    Built from the same in-memory matrix the voice search's hints use (search.clap_matrix, which the
+    app fills at index time in AppState.warm_text), so text search never embeds or reads the library a
+    second time. `present` masks clips the warehouse no longer has: during a re-index the old index may
+    hold deleted files, which are then left out of the CLAP ranking. The result is kept on the index
+    object, so it is computed once per index.
     """
-    from contextlib import nullcontext
-
-    from vocalocate_pipeline import warehouse
-
-    from .text import cached_audio_embeddings
+    from .search import clap_matrix
 
     hit = getattr(index, "_clap_audio", None)
     if hit is not None and hit[0] == clap.version:
         return hit[1]
-    name = "library_" + library
-    with lock if lock is not None else nullcontext():
-        rows = warehouse.query(
-            cfg, "SELECT clip_id, clean_path FROM clips WHERE source = '" + name.replace("'", "''") + "' AND status = 'ok'")
-    clean = dict(rows)
-    present = np.array([c in clean for c in index.clip_ids], dtype=bool)
+    mat = clap_matrix(cfg, library, index, clap, lock=lock)
     out = None
-    if present.any():
-        ids = [c for c in index.clip_ids if c in clean]
-        got = cached_audio_embeddings(cfg, f"{name}__clap", ids, [clean[c] for c in ids], clap)
-        vectors = np.zeros((len(index.clip_ids), got.shape[1]), dtype=np.float32)
-        vectors[present] = got
+    if len(mat.present):
+        vectors = np.zeros((len(index.clip_ids), mat.audio.shape[1]), dtype=np.float32)
+        vectors[mat.present] = mat.audio
+        present = np.zeros(len(index.clip_ids), dtype=bool)
+        present[mat.present] = True
         out = (vectors, present)
     index._clap_audio = (clap.version, out)
     return out
