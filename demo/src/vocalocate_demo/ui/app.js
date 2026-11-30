@@ -744,6 +744,40 @@ const WORKLET = `class VLCapture extends AudioWorkletProcessor {
 registerProcessor("vl-capture", VLCapture);`;
 
 function toggleRec() { if (S.rec) stopRecording(); else startRecording(); }
+function systemDefaultMic(devices) {
+  const inputs = devices.filter((d) => d.kind === "audioinput");
+  return inputs.find((d) => d.deviceId === "default") || inputs[0];
+}
+async function getSystemDefaultMicStream() {
+  const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  const getSystemMic = async () => systemDefaultMic(await navigator.mediaDevices.enumerateDevices());
+  let permissionStream = null;
+  try {
+    let mic = await getSystemMic();
+    if (!mic?.deviceId) {
+      permissionStream = await navigator.mediaDevices.getUserMedia({ audio });
+      mic = await getSystemMic();
+    }
+    if (!mic?.deviceId) throw new Error("System default microphone is unavailable.");
+    const permissionTrack = permissionStream?.getAudioTracks()[0];
+    const openedId = permissionTrack?.getSettings?.().deviceId;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (permissionTrack?.readyState === "live" && mic.deviceId !== "default" && openedId === mic.deviceId) return permissionStream;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: mic.deviceId } } });
+        permissionStream?.getTracks().forEach((track) => track.stop());
+        return stream;
+      } catch (error) {
+        if (attempt || !["NotFoundError", "OverconstrainedError"].includes(error.name)) throw error;
+        mic = await getSystemMic();
+        if (!mic?.deviceId) throw error;
+      }
+    }
+  } catch (error) {
+    permissionStream?.getTracks().forEach((track) => track.stop());
+    throw error;
+  }
+}
 async function startRecording() {
   if (S.rec || S.recStarting || !S.online) return;
   S.recStarting = true;
@@ -756,9 +790,9 @@ async function beginRecording() {
   }
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    stream = await getSystemDefaultMicStream();
   } catch (e) {
-    return showNotice("Microphone access was denied or there is no microphone. Allow it for this window, or load an audio file.");
+    return showNotice("Couldn't select the system default microphone. Check microphone permission and system input settings, or load an audio file.");
   }
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   const src = ctx.createMediaStreamSource(stream);
