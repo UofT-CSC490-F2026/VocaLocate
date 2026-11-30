@@ -23,9 +23,9 @@ pipeline's sync helper) as `<name>.pt`, with a `model_card.json` and a `fusion.j
 The card (and the fusion weights) are also written to --record-dir whether or not it passes, so a
 failed gate leaves a record. The exit code is 0 when the model is promoted and 1 when it is not.
 
-fusion.json holds the text-hint weight α the app reads. α is tuned on a validation split with
+fusion.json holds the text-hint weight alpha the app reads. alpha is tuned on a validation split with
 text hints (fusion.tune_alpha, via experiment.run_text_branch) when --alpha-source names a source
-that has some; otherwise α = 0.5 is recorded explicitly with the reason.
+that has some; otherwise alpha = 0.5 is recorded explicitly with the reason.
 """
 
 from __future__ import annotations
@@ -109,7 +109,7 @@ def decide(metrics: dict, threshold: float, previous: dict | None, model_version
 
 
 def choose_fusion(cfg, name: str, model, tcfg, source: str | None, clap_factory) -> dict:
-    """α for `name`, tuned on `source`'s validation hints when it has any; else 0.5 with the reason."""
+    """alpha for `name`, tuned on `source`'s validation hints when it has any; else 0.5 with the reason."""
     def fallback(why: str) -> dict:
         return {"alpha": DEFAULT_ALPHA, "tuned": False,
                 "note": f"{why}; alpha = {DEFAULT_ALPHA} is the app's default, recorded explicitly"}
@@ -151,7 +151,7 @@ def promote(checkpoint: Path, cfg, target: str, date: str, bench: str = "qvim_de
 
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
-        sync(target, stage, only=[CARD, FUSION], s3=s3)  # the currently promoted card and α, if any
+        sync(target, stage, only=[CARD, FUSION], s3=s3)  # the currently promoted card and alpha, if any
         old = json.loads((stage / CARD).read_text(encoding="utf-8")) if (stage / CARD).exists() else None
         same = old is not None and old.get("name") == name and old.get("dataset", {}).get("benchmark") == bench
         gate = decide(metrics, threshold, old if same else None, version, checkpoint.name)

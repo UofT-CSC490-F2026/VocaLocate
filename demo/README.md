@@ -494,7 +494,7 @@ All on the same pipeline, the same cleaned queries and the same test sets:
 **The rule as a gate.** `vocalocate-promote` (or `python -m vocalocate_demo.promote`) applies this
 rule before a model reaches the app. It refuses a checkpoint selected on the benchmark
 (`*.benchsel.pt`), scores the candidate on QVIM DEV with `evaluate_split`, and requires an MRR of at
-least 0.273, the challenge's published baseline. It also fails a model that is more than 0.01 worse
+least 0.273, the challenge's published baseline. It also fails a model that is 0.01 or more worse
 than the promoted model already in the target. A model that passes is copied, through the
 pipeline's sync helper, to a local folder or an `s3://` prefix, together with its `model_card.json`
 and `fusion.json`. A model that fails exits with code 1 and is not copied.
