@@ -376,3 +376,36 @@ def test_hint():
     assert agent.cached(other).hint == ""
     assert agent.hint(other) == (rules_plan(other).hint, "rules")
     agent._pool.shutdown(wait=True)
+
+
+def test_hint_keeps_a_list_of_hint_words():
+    agent = QueryAgent(FakeBackend())
+    chips = "metallic short high-pitched distant"
+    assert agent.hint(chips) == (chips, "as typed")
+    assert agent.hint("metal door slam without echo") == (rules_plan("metal door slam without echo").hint, "rules")
+    agent._pool.shutdown(wait=True)
+
+
+def test_latest_text_cancels_queued_stale_prefixes():
+    gate = threading.Event()
+
+    started = []
+
+    class Gated(FakeBackend):
+        def plan(self, text, error, timeout):
+            started.append(text)
+            gate.wait(10)
+            return super().plan(text, error, timeout)
+
+    fake = Gated()
+    agent = QueryAgent(fake, workers=1)
+    agent.prefetch("the sw")  # starts running (cannot be cancelled)
+    assert _wait(lambda: started == ["the sw"])
+    agent.prefetch("the swo")  # queued behind it
+    agent.prefetch("the swor")  # cancels "the swo"
+    assert set(agent._pending) == {"the sw", "the swor"}
+    gate.set()
+    assert agent.plan("the swor").source == "llm:fake"
+    agent._pool.shutdown(wait=True)
+    assert [c[0] for c in fake.calls] == ["the sw", "the swor"]
+    assert agent.cached("the sw") is not None and agent.cached("the swo") is None

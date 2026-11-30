@@ -505,7 +505,13 @@ class QueryAgent:
                 self._pending.pop(key, None)
 
     def _submit(self, text: str, key: str):
+        """The pending call for `key`, started if needed. Latest wins: queued calls for other texts
+        (stale prefixes of what the user is typing) are cancelled, so the final text never waits
+        behind them. Calls already running finish and still fill the cache."""
         with self._lock:
+            for other, f in list(self._pending.items()):
+                if other != key and f.cancel():
+                    del self._pending[other]
             fut = self._pending.get(key)
             if fut is None:
                 fut = self._pending[key] = self._pool.submit(self._run, text, key)
@@ -540,10 +546,12 @@ class QueryAgent:
     def hint(self, text: str, max_words: int = 3) -> tuple[str, str]:
         """A short voice-search hint for `text`, without waiting for a model: (hint, source).
 
-        Short hints pass through. A long sentence uses a cached LLM plan's hint if there is one, else
-        the rules hint, and starts the LLM plan in the background for next time.
+        Short hints and lists of hint words ("metallic short high-pitched distant") pass through. A
+        sentence (more than `max_words` words, with stopwords or a negation) uses a cached LLM plan's
+        hint if there is one, else the rules hint, and starts the LLM plan in the background for next time.
         """
-        if len(text.split()) <= max_words:
+        words = _SPLIT.split(text.lower())
+        if len(text.split()) <= max_words or not any(w in STOPWORDS or w in NEGATORS for w in words):
             return text, "as typed"
         hit = self.cached(text)
         if hit is not None and hit.hint:

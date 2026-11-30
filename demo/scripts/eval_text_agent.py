@@ -35,9 +35,9 @@ from vocalocate_demo.textsearch import LexicalIndex, doc_tokens, lexical_list, r
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "demo" / "results" / "text_agent"
-ESC = Path(r"C:\Users\tjsin\data\ESC-50\ESC-50-master")
-LAKE = Path(r"C:\Users\tjsin\vocalocate-gpu\runs_real\lake")
-GPU_ROOT = Path(r"C:\Users\tjsin\vocalocate-gpu")
+# Inputs (read only): set with --esc50 / --lake. The lake is a real-data run with CAPTDURE ingested.
+ESC = Path.home() / "data" / "ESC-50" / "ESC-50-master"
+LAKE = Path.home() / "vocalocate-gpu" / "runs_real" / "lake"
 CLAP_VERSION = "clap:laion/clap-htsat-unfused"
 
 PLANNERS = {
@@ -240,7 +240,8 @@ LABEL = {"clap": "raw query -> CLAP", "template": '"the sound of a {q}" -> CLAP'
 
 def run_eval(cache: Path, planners: list[str]) -> dict:
     model = clap("cuda")
-    out = {"esc50": [], "captdure_full": [], "captdure_sub": [], "plan_failures": {}}
+    out = {"esc50": [], "captdure_full": [], "captdure_sub": [], "plan_failures": {}, "z_vs_rrf": []}
+    keep = {}  # (dataset, planner, kind) -> per-query main metric, for the paired fusion ablation
     lines = []
 
     # ESC-50: 50 labels x 2000 clips, each label's 40 clips relevant. File names are "1-100032-A-0.wav"
@@ -260,6 +261,7 @@ def run_eval(cache: Path, planners: list[str]) -> dict:
             if (needs is None) != (planner is None):
                 continue
             m = multi_rel_metrics(score_matrix(kind, sc, None, queries, plans), rel)
+            keep[("esc50", planner, kind)] = m["map"]
             if base is None:
                 base = m
             row = {"variant": LABEL[kind], "planner": planner or "-",
@@ -292,12 +294,18 @@ def run_eval(cache: Path, planners: list[str]) -> dict:
                 agg = score_metrics(sims, tg, meta)
                 agg["class_recall@1"] = float(np.mean(cats[sims.argmax(axis=1)] == cats[tg]))
                 per = exact_rr(sims, tg)
+                keep[(split, planner, kind)] = per["mrr"]
                 if base is None:
                     base = per
                 out[split].append({"variant": LABEL[kind] + (" + plan keywords" if kind == "lexical" and planner else ""),
                                    "planner": planner or "-", **agg,
                                    "mrr_ci": boot_ci(per["mrr"]), "mrr_diff_vs_raw": boot_ci(per["mrr"], base["mrr"]),
                                    "r10_diff_vs_raw": boot_ci(per["recall@10"], base["recall@10"])})
+    # Ablation: score fusion (mean z-score) minus RRF over the same CLAP lists, paired per query.
+    for (ds, planner, kind), v in keep.items():
+        if kind == "multi-z":
+            out["z_vs_rrf"].append({"dataset": ds, "planner": planner, "metric": "mAP" if ds == "esc50" else "MRR",
+                                    "diff": boot_ci(v, keep[(ds, planner, "multi-rrf")])})
     # Same weights, fp32 on CPU vs fp16 on GPU, greedy decoding: how often is the plan identical?
     for small in ("qwen0.5b", "qwen1.5b"):
         a, b = plan_file(cache, f"{small}-cpu", "esc50"), plan_file(cache, f"{small}-cuda", "esc50")
@@ -338,6 +346,9 @@ def write_markdown(out: dict) -> None:
             L.append(f"| {r['variant']} | {r['planner']} | {r['mrr']:.3f} [{r['mrr_ci'][1]:.3f}, {r['mrr_ci'][2]:.3f}] | "
                      f"{r['recall@1']:.3f} | {r['recall@5']:.3f} | {r['recall@10']:.3f} | {r['fine_mrr']:.3f} | "
                      f"{r['ndcg@10']:.3f} | {r['class_recall@1']:.3f} | {fmt_ci(r['mrr_diff_vs_raw'])} |")
+    L += ["", "## Ablation: score fusion (mean z-score) vs RRF, same CLAP lists (raw + plan captions)", "",
+          "| dataset | planner | metric | z-score minus RRF [95% CI] |", "|---|---|---|---|"]
+    L += [f"| {r['dataset']} | {r['planner']} | {r['metric']} | {fmt_ci(r['diff'])} |" for r in out["z_vs_rrf"]]
     L += ["", "Plans that were still invalid after one retry (replaced by the rules plan, as the app does): " +
           ", ".join(f"{k}: {v}" for k, v in out["plan_failures"].items()), ""]
     (OUT / "results.md").write_text("\n".join(L), encoding="utf-8")
@@ -439,7 +450,10 @@ def main(argv=None):
     ap.add_argument("--cache", type=Path, default=ROOT.parent / "vl-agent-eval-cache")
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--full", action="store_true", help="plans: also plan all 4,902 CAPTDURE captions")
+    ap.add_argument("--esc50", type=Path, default=ESC, help="the ESC-50-master folder (meta/ and audio/)")
+    ap.add_argument("--lake", type=Path, default=LAKE, help="a lake with CAPTDURE ingested and CLAP-embedded")
     args = ap.parse_args(argv)
+    globals().update(ESC=args.esc50, LAKE=args.lake)
     planners = [m for m in args.models.split(",") if m]
     args.cache.mkdir(parents=True, exist_ok=True)
     if args.command == "plans":
