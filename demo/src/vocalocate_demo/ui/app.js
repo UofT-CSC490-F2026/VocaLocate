@@ -20,6 +20,8 @@ const S = {
   query: null,          // {kind:"audio"|"example", b64?, exampleId?, url, label, samples, seconds}
   waiting: false,       // a query is held until a model is ready
   inflight: false, pending: false,
+  selectionGeneration: 0, // discard searches started for an earlier library selection
+  selectionIntent: 0, // newer choices supersede an unfinished add-folder request
   results: null, resultsQuery: null,
   sel: -1,
   rec: null, recStarting: false,
@@ -184,12 +186,11 @@ function applyStatus(st) {
   S.status = st;
   S.statusKey = key;
   // Selection: keep the user's library if it still exists.
-  if (!st.libraries.some((l) => l.name === S.lib)) {
-    const pick = st.libraries.find((l) => l.models_ready && l.models_ready.length) || st.libraries[0];
-    S.lib = pick ? pick.name : "";
-  }
+  const missingSelection = !st.libraries.some((l) => l.name === S.lib);
+  const pick = missingSelection ? st.libraries.find((l) => l.models_ready && l.models_ready.length) || st.libraries[0] : null;
   if (st.settings.model && !S.missing.has("settings")) S.model = st.settings.model;
   if (!st.models.some((m) => m.name === S.model)) S.model = st.models.length ? st.models[0].name : "";
+  if (missingSelection) selectLibrary(pick ? pick.name : "");
   render();
   // The restart notice from the hardware-acceleration toggle ends when the new engine is ready.
   // (Wait until the new engine was seen booting, so a last answer from the old one doesn't clear it early.)
@@ -210,6 +211,10 @@ function applyStatus(st) {
     S.lastSig = null;
     requestSearch();
   } else if (S.waiting && canSearch()) requestSearch();
+  else if (S.waiting && currentLib() && currentLib().state === "error") {
+    S.waiting = false;
+    showNotice(`Couldn't index ${S.lib}: ${currentLib().message || "try rescanning the library."}`);
+  }
   else if (textNow && !textBefore && S.hint.trim() && S.query) requestSearch();
 }
 
@@ -403,14 +408,16 @@ async function usePath(key, path) {
 async function addLibrary(path) {
   const libs = S.status ? S.status.libraries : [];
   const same = libs.find((l) => l.roots.length === 1 && l.roots[0].replace(/[\\/]+$/, "").toLowerCase() === path.replace(/[\\/]+$/, "").toLowerCase());
-  if (same) { S.lib = same.name; store("vl.lib", same.name); return rescan(same); }
+  if (same) { selectLibrary(same.name); return rescan(same); }
   let name = baseName(path), n = 2;
   const taken = new Set(libs.map((l) => l.name.toLowerCase()));
   while (taken.has(name.toLowerCase())) name = `${baseName(path)} ${n++}`;
+  const intent = ++S.selectionIntent;
   const lib = await api("/api/libraries", { body: { name, roots: [path] } });
-  S.lib = (lib && lib.name) || name;
-  store("vl.lib", S.lib);
-  announce(`Indexing ${S.lib}. You can search as soon as the first model is ready.`);
+  S.statusGeneration++; // discard status requests started before the new library was added
+  const added = (lib && lib.name) || name;
+  if (intent === S.selectionIntent) selectLibrary(added);
+  announce(`Indexing ${added}. You can search as soon as the first model is ready.`);
 }
 async function rescan(lib) {
   try {
@@ -430,9 +437,10 @@ async function rescan(lib) {
 async function removeLib(lib) {
   try {
     await api(`/api/libraries/${encodeURIComponent(lib.name)}`, { method: "DELETE" });
+    S.statusGeneration++; // discard status requests started before deletion
     S.rescans.delete(lib.name);
     announce(`Removed ${lib.name} from VocaLocate. Your files are untouched.`);
-    if (S.lib === lib.name) { S.lib = ""; clearResults(); }
+    if (S.lib === lib.name) selectLibrary("");
     S.statusKey = "";
     pollSoon();
   } catch (e) {
@@ -856,11 +864,30 @@ async function chooseExample(ex) {
 }
 
 // ---------------------------------------------------------------- search (latest wins)
+function selectLibrary(name) {
+  if (S.lib === name) return;
+  S.selectionIntent++;
+  S.lib = name;
+  store("vl.lib", name || null);
+  S.selectionGeneration++;
+  S.pending = false;
+  S.waiting = false;
+  stopPlayback();
+  clearResults();
+  if (S.query) requestSearch();
+  else showNotice("");
+}
 function requestSearch() {
   if (!S.query) return;
   if (!canSearch()) {
+    const lib = currentLib();
+    if (lib && lib.state === "error") {
+      S.waiting = false;
+      showNotice(`Couldn't index ${S.lib}: ${lib.message || "try rescanning the library."}`);
+      return;
+    }
     S.waiting = true;
-    showNotice(currentLib() ? "Got it. This search runs as soon as the library's first model is ready." : "Add a library first: open Libraries at the top right.", "info");
+    showNotice(S.lib ? "Your recording is ready. Search will start automatically when the library is ready." : "Add a library first: open Libraries at the top right.", "info");
     return;
   }
   if (S.waiting) showNotice("");
@@ -877,6 +904,7 @@ async function doSearch() {
   S.inflight = true;
   S.pending = false;
   const q = S.query, lib = currentLib(), model = effModel(lib);
+  const generation = S.selectionGeneration;
   const text = textReady() ? S.hint.trim() : "";
   const body = { library: lib.name, model, text, k: K };
   if (q.kind === "example") body.example = q.exampleId; else body.audio = q.b64;
@@ -884,7 +912,7 @@ async function doSearch() {
   try {
     const res = await api("/api/search", { body });
     // When another search is queued, never flash the superseded result in the UI.
-    if (!S.pending) {
+    if (!S.pending && generation === S.selectionGeneration && S.query === q) {
       showNotice("");
       S.results = res;
       S.resultsQuery = q;
@@ -894,13 +922,17 @@ async function doSearch() {
       announce(res.results.length ? `${res.results.length} matches. Use the arrow keys to preview.` : "No matches.");
     }
   } catch (e) {
-    if (e.offline) goOffline();
-    else if (e.status === 503) { S.waiting = true; showNotice(e.message, "info"); pollSoon(); } // warming up: retried by applyStatus
-    else if (!S.pending) showNotice(e.message);
+    if (generation === S.selectionGeneration && S.query === q) {
+      if (e.offline) goOffline();
+      else if (e.status === 503) { S.waiting = true; showNotice(e.message, "info"); pollSoon(); } // warming up: retried by applyStatus
+      else if (!S.pending) showNotice(e.message);
+    }
   } finally {
     S.inflight = false;
-    if (!S.pending) $("#r-busy").hidden = true;
-    if (S.pending && S.query) doSearch();
+    const pending = S.pending;
+    S.pending = false;
+    $("#r-busy").hidden = true;
+    if (pending && S.query) requestSearch();
   }
 }
 function clearResults() {
@@ -1121,7 +1153,7 @@ function renderLibs() {
     return el("li", { class: "lib" },
       el("button", {
         type: "button", class: "lib-pick", role: "radio", "aria-checked": String(l.name === S.lib), "data-k": "pick-" + l.name,
-        onclick: () => { if (S.lib !== l.name) { S.lib = l.name; store("vl.lib", l.name); clearResults(); render(); if (S.query) requestSearch(); } },
+        onclick: () => { if (S.lib !== l.name) { selectLibrary(l.name); render(); } },
       }, el("span", { class: "radio", "aria-hidden": "true" }), el("span", { class: "lib-title" }, l.name),
       el("span", { class: "lib-state" + (l.state === "error" ? " error" : "") }, stateText)),
       busy ? el("div", { class: "track" + (pct == null ? " indeterminate" : "") }, el("i", { style: pct == null ? "" : `width:${pct}%` })) : null,
