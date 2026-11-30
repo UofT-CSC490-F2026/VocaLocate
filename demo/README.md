@@ -500,7 +500,9 @@ pipeline's sync helper, to a local folder or an `s3://` prefix, together with it
 and `fusion.json`. A model that fails exits with code 1 and is not copied.
 
 ```bash
-vocalocate-promote runs_vim/models/vimsketch/recipe-492/shared.pt --lake runs_vim/lake   --target lake/models/installed --date 2026-11-30 --trained-on vimsketch --record-dir results/promotion
+vocalocate-promote runs_vim/models/vimsketch/recipe-492/shared.pt --lake runs_vim/lake \
+  --target lake/models/installed --date 2026-11-30 --trained-on vimsketch \
+  --alpha-source vimsketch --record-dir results/promotion
 ```
 
 `--alpha-source <source with text hints>` tunes α on that source's validation split. Without it, or
