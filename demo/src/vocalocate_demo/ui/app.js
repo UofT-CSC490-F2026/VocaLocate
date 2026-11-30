@@ -19,6 +19,7 @@ const S = {
   hint: "",
   query: null,          // {kind:"audio"|"example", b64?, exampleId?, url, label, samples, seconds}
   waiting: false,       // a query is held until a model is ready
+  waitingError: false,  // a query is held while the selected library is in the error state
   inflight: false, pending: false,
   selectionGeneration: 0, // discard searches started for an earlier library selection
   selectionIntent: 0, // newer choices supersede an unfinished add-folder request
@@ -190,7 +191,10 @@ function applyStatus(st) {
   const pick = missingSelection ? st.libraries.find((l) => l.models_ready && l.models_ready.length) || st.libraries[0] : null;
   if (st.settings.model && !S.missing.has("settings")) S.model = st.settings.model;
   if (!st.models.some((m) => m.name === S.model)) S.model = st.models.length ? st.models[0].name : "";
-  if (missingSelection) selectLibrary(pick ? pick.name : "");
+  if (missingSelection) {
+    selectLibrary(pick ? pick.name : "");
+    if (pick) S.rescans.delete(pick.name); // selectLibrary already searched or queued this library
+  }
   render();
   // The restart notice from the hardware-acceleration toggle ends when the new engine is ready.
   // (Wait until the new engine was seen booting, so a last answer from the old one doesn't clear it early.)
@@ -210,9 +214,10 @@ function applyStatus(st) {
     // The query hasn't changed, but its candidate index has; bypass signature deduplication.
     S.lastSig = null;
     requestSearch();
-  } else if (S.waiting && canSearch()) requestSearch();
+  } else if ((S.waiting || S.waitingError) && canSearch()) requestSearch();
   else if (S.waiting && currentLib() && currentLib().state === "error") {
     S.waiting = false;
+    S.waitingError = true;
     showNotice(`Couldn't index ${S.lib}: ${currentLib().message || "try rescanning the library."}`);
   }
   else if (textNow && !textBefore && S.hint.trim() && S.query) requestSearch();
@@ -416,6 +421,8 @@ async function addLibrary(path) {
   const lib = await api("/api/libraries", { body: { name, roots: [path] } });
   S.statusGeneration++; // discard status requests started before the new library was added
   const added = (lib && lib.name) || name;
+  // Until the next status arrives, show the new library as queued rather than "No library selected".
+  if (S.status && !S.status.libraries.some((l) => l.name === added)) S.status.libraries.push({ name: added, state: "queued", roots: [path], models_ready: [] });
   if (intent === S.selectionIntent) selectLibrary(added);
   announce(`Indexing ${added}. You can search as soon as the first model is ready.`);
 }
@@ -440,7 +447,12 @@ async function removeLib(lib) {
     S.statusGeneration++; // discard status requests started before deletion
     S.rescans.delete(lib.name);
     announce(`Removed ${lib.name} from VocaLocate. Your files are untouched.`);
-    if (S.lib === lib.name) selectLibrary("");
+    if (S.lib === lib.name) {
+      // Same fallback rule as applyStatus, so a held query doesn't flash "Add a library first".
+      const rest = S.status ? S.status.libraries.filter((l) => l.name !== lib.name) : [];
+      const next = rest.find((l) => l.models_ready && l.models_ready.length) || rest[0];
+      selectLibrary(next ? next.name : "");
+    }
     S.statusKey = "";
     pollSoon();
   } catch (e) {
@@ -874,6 +886,7 @@ function selectLibrary(name) {
   S.selectionGeneration++;
   S.pending = false;
   S.waiting = false;
+  S.waitingError = false;
   stopPlayback();
   clearResults();
   if (S.query) requestSearch();
@@ -885,6 +898,7 @@ function requestSearch() {
     const lib = currentLib();
     if (lib && lib.state === "error") {
       S.waiting = false;
+      S.waitingError = true; // still searched by applyStatus if the library recovers
       showNotice(`Couldn't index ${S.lib}: ${lib.message || "try rescanning the library."}`);
       return;
     }
@@ -892,8 +906,9 @@ function requestSearch() {
     showNotice(S.lib ? "Your vocal imitation is ready." : "Add a library first: open Libraries at the top right.", "info");
     return;
   }
-  if (S.waiting) showNotice("");
+  if (S.waiting || S.waitingError) showNotice("");
   S.waiting = false;
+  S.waitingError = false;
   if (!S.inflight && S.results && S.lastSig === searchSig()) return; // nothing changed (e.g. a trailing space)
   if (S.inflight) { S.pending = true; return; }
   doSearch();
@@ -926,7 +941,7 @@ async function doSearch() {
   } catch (e) {
     if (generation === S.selectionGeneration && S.query === q) {
       if (e.offline) goOffline();
-      else if (e.status === 503) { S.waiting = true; showNotice(e.message, "info"); pollSoon(); } // warming up: retried by applyStatus
+      else if (e.status === 503) { S.waiting = true; showNotice(e.message, "info"); S.statusKey = ""; pollSoon(); } // warming up: retried by applyStatus
       else if (!S.pending) showNotice(e.message);
     }
   } finally {
@@ -957,7 +972,7 @@ function renderEmpty() {
     return;
   }
   if (!canSearch()) {
-    box.replaceChildren(el("h3", {}, lib.state === "error" ? `${lib.name} couldn't be indexed` : `Indexing ${lib.name} ...`),
+    box.replaceChildren(el("h3", {}, lib.state === "error" ? `${lib.name} couldn't be indexed` : `Indexing ${lib.name}…`),
       el("p", {}, lib.state === "error" ? sentence(lib.message || "Indexing failed") + " Rescan it from Libraries."
         : S.query ? "Your search will start automatically when the library is ready."
         : "In the meantime, record or upload a vocal imitation."));
@@ -1156,7 +1171,7 @@ function renderLibs() {
     return el("li", { class: "lib" },
       el("button", {
         type: "button", class: "lib-pick", role: "radio", "aria-checked": String(l.name === S.lib), "data-k": "pick-" + l.name,
-        onclick: () => { if (S.lib !== l.name) { selectLibrary(l.name); render(); } },
+        onclick: () => { S.selectionIntent++; if (S.lib !== l.name) { selectLibrary(l.name); render(); } },
       }, el("span", { class: "radio", "aria-hidden": "true" }), el("span", { class: "lib-title" }, l.name),
       el("span", { class: "lib-state" + (l.state === "error" ? " error" : "") }, stateText)),
       busy ? el("div", { class: "track" + (pct == null ? " indeterminate" : "") }, el("i", { style: pct == null ? "" : `width:${pct}%` })) : null,

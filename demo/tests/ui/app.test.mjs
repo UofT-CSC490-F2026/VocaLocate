@@ -366,7 +366,7 @@ test("search waits for a library or model, retries on 503 and queues the latest 
   const st = { ...READY(), libraries: [{ name: "SFX", state: "indexing", roots: ["D:\\SFX"] }] };
   let n = 0;
   const app = await boot({ status: st, routes: { "POST /api/search": () => (++n === 1 ? { status: 503, body: { error: "warming up" } } : { status: 200, body: RESULTS() }) } });
-  assert.match(app.$("#r-empty").textContent, /Indexing SFX\s*\.\.\./);
+  assert.match(app.$("#r-empty").textContent, /Indexing SFX…/);
   assert.match(app.$("#r-empty").textContent, /record or upload a vocal imitation/i);
   app.w.chooseExample(READY().examples[0]);
   await flush();
@@ -624,7 +624,7 @@ test("the drawer lists libraries and switches, rescans and removes them", async 
   app.$("[data-k='remove-Foley']").click();
   await flush();
   assert.ok(app.calls.some((c) => c.method === "DELETE"));
-  assert.equal(app.ev("S.lib"), "");
+  assert.equal(app.ev("S.lib"), "SFX"); // falls back to the remaining library right away
   // Escape and a click outside close the drawer.
   key(app, { key: "Escape" });
   assert.equal(app.$("#drawer").hidden, true);
