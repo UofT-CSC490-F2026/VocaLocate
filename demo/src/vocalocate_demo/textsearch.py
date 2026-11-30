@@ -1,0 +1,155 @@
+"""Text-only search: find a sound by typing, with no imitation. Two stages, multi-query fusion.
+
+Stage 1 ("instant", what the user sees first): the raw query goes to two cheap retrievers and their
+rankings are merged with Reciprocal Rank Fusion:
+* lexical: BM25 over the tokens of each file's name and its two parent folders. SFX libraries are
+  usually named descriptively ("Sword_Swing_Whoosh_03.wav"), and BM25 over a few thousand short
+  documents costs well under a millisecond.
+* CLAP: the query's CLAP text embedding against the library's cached CLAP audio embeddings
+  (one text-encoder pass, about 10-20 ms on a CPU, plus a matrix-vector product).
+
+Stage 2 ("refined"): the query agent's plan (query_agent.py) adds 2-4 CLAP-style captions, each its
+own CLAP ranking, and file-name keywords with synonyms for the lexical ranking; the raw query's
+lists stay in. Every list is fused with RRF (k = 60, Cormack et al. 2009): RRF needs no score
+calibration between CLAP cosines and BM25, which live on unrelated scales. Negative terms ("no
+music") enter as negatively weighted lists, so clips that rank high for them are pushed down.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+
+from .query_agent import QueryPlan, tokens
+
+RRF_K = 60
+NEGATIVE_WEIGHT = 0.5
+
+
+def doc_tokens(path: str) -> list[str]:
+    """Tokens of a file's name and of its two parent folders (folder names are often the category)."""
+    p = Path(str(path).replace("\\", "/"))
+    return tokens(" ".join([p.stem, *[q.name for q in list(p.parents)[:2]]]))
+
+
+class LexicalIndex:
+    """Okapi BM25 over file-name tokens. Postings are numpy arrays, so a query is a few vector adds."""
+
+    def __init__(self, docs: list[list[str]], k1: float = 1.2, b: float = 0.75):
+        self.n = len(docs)
+        lengths = np.array([len(d) for d in docs], dtype=np.float32)
+        avg = float(lengths.mean()) if self.n and lengths.sum() else 1.0
+        norm = k1 * (1 - b + b * lengths / avg)
+        postings: dict[str, list[tuple[int, int]]] = {}
+        for i, d in enumerate(docs):
+            for term, tf in Counter(d).items():
+                postings.setdefault(term, []).append((i, tf))
+        self.postings = {}
+        for term, rows in postings.items():
+            ids = np.array([r[0] for r in rows], dtype=np.int64)
+            tf = np.array([r[1] for r in rows], dtype=np.float32)
+            idf = math.log(1 + (self.n - len(rows) + 0.5) / (len(rows) + 0.5))
+            self.postings[term] = (ids, (idf * tf * (k1 + 1) / (tf + norm[ids])).astype(np.float32))
+
+    @classmethod
+    def from_paths(cls, paths: list[str]) -> "LexicalIndex":
+        return cls([doc_tokens(p) for p in paths])
+
+    def scores(self, terms: list[str]) -> np.ndarray:
+        """BM25 of every document for the query terms (each distinct term counted once)."""
+        out = np.zeros(self.n, dtype=np.float32)
+        for term in dict.fromkeys(terms):
+            hit = self.postings.get(term)
+            if hit is not None:
+                out[hit[0]] += hit[1]
+        return out
+
+
+def rrf(lists: list[tuple[np.ndarray, float]], n: int, k: int = RRF_K) -> np.ndarray:
+    """Weighted Reciprocal Rank Fusion: sum of w / (k + rank) over the lists.
+
+    Each list is (scores, weight) over the same n documents, higher is better. Documents with a
+    non-finite score (e.g. no lexical match) are not in that list and get nothing from it.
+    """
+    fused = np.zeros(n, dtype=np.float64)
+    for scores, weight in lists:
+        ranked = np.flatnonzero(np.isfinite(scores))
+        order = ranked[np.argsort(-scores[ranked], kind="stable")]
+        fused[order] += weight / (k + 1 + np.arange(len(order)))
+    return fused
+
+
+def lexical_list(lex: LexicalIndex, terms: list[str]) -> np.ndarray:
+    """BM25 scores with non-matching files marked -inf (absent from the ranking, not ranked last)."""
+    s = lex.scores(terms)
+    return np.where(s > 0, s, -np.inf)
+
+
+def rank_lists(lex: LexicalIndex | None, clap_scores, query: str, plan: QueryPlan | None = None) -> list[dict]:
+    """The ranked lists to fuse for a query, optionally expanded by a plan.
+
+    `clap_scores(text)` returns CLAP text-to-audio scores for every library clip, or None when no
+    CLAP is loaded (then the search is lexical only). Each list is {"name", "scores", "weight"}.
+    """
+    lists = []
+    q_terms = tokens(query)
+    texts = [query] + ([c for c in plan.captions if c.lower() != query.lower()] if plan else [])
+    for i, text in enumerate(texts):
+        s = clap_scores(text)
+        if s is None:
+            break
+        lists.append({"name": "clap:query" if i == 0 else f"clap:{text}", "scores": s, "weight": 1.0})
+    if lex is not None:
+        terms = list(dict.fromkeys(q_terms + (plan.keywords if plan else [])))
+        if terms:
+            lists.append({"name": "lexical", "scores": lexical_list(lex, terms), "weight": 1.0})
+    if plan:
+        for neg in plan.negative:
+            s = clap_scores(f"the sound of {neg}")
+            if s is not None:
+                lists.append({"name": f"not:{neg}", "scores": s, "weight": -NEGATIVE_WEIGHT})
+            if lex is not None:
+                lists.append({"name": f"not-lexical:{neg}", "scores": lexical_list(lex, tokens(neg)),
+                              "weight": -NEGATIVE_WEIGHT})
+    return lists
+
+
+def fuse_lists(lists: list[dict], n: int) -> np.ndarray:
+    return rrf([(x["scores"], x["weight"]) for x in lists], n)
+
+
+def library_clap_audio(cfg, library: str, index, clap, lock=None) -> tuple[np.ndarray, np.ndarray] | None:
+    """(vectors, present) CLAP audio embeddings in the index's clip order, or None if no clip has one.
+
+    Embeddings come from the lake's cached `library_<name>__clap` part (shared with the voice
+    search's hints; only uncached clips are embedded). `present` masks clips the warehouse still
+    has: during a re-index the old index may hold deleted files, which are then left out of the
+    CLAP ranking. The result is kept on the index object, so it is computed once per index.
+    """
+    from contextlib import nullcontext
+
+    from vocalocate_pipeline import warehouse
+
+    from .text import cached_audio_embeddings
+
+    hit = getattr(index, "_clap_audio", None)
+    if hit is not None and hit[0] == clap.version:
+        return hit[1]
+    name = "library_" + library
+    with lock if lock is not None else nullcontext():
+        rows = warehouse.query(
+            cfg, "SELECT clip_id, clean_path FROM clips WHERE source = '" + name.replace("'", "''") + "' AND status = 'ok'")
+    clean = dict(rows)
+    present = np.array([c in clean for c in index.clip_ids], dtype=bool)
+    out = None
+    if present.any():
+        ids = [c for c in index.clip_ids if c in clean]
+        got = cached_audio_embeddings(cfg, f"{name}__clap", ids, [clean[c] for c in ids], clap)
+        vectors = np.zeros((len(index.clip_ids), got.shape[1]), dtype=np.float32)
+        vectors[present] = got
+        out = (vectors, present)
+    index._clap_audio = (clap.version, out)
+    return out

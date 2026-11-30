@@ -85,6 +85,34 @@ New:
 - `POST /api/reveal` {"library", "id"} → opens the file's folder with the file selected (Explorer
   `/select,`), only for indexed files.
 
+Text search and the query agent (demo/README.md, "Text search and the query agent"):
+
+- `POST /api/text-search` {"library"?, "text", "k"? (default 30), "refine"? (bool), "plan"? (object)} → 200
+  `{"library", "query", "stage": "instant"|"refined", "results": [...], "searched", "lists", "folders",
+  "agent", "ms", "plan"?, "note"?}`. Searches by typed text alone, no imitation.
+  - `refine` false/absent (**stage 1, "instant"**): BM25 over file and folder names fused by RRF with the
+    raw query's CLAP text-to-audio scores. Never calls the LLM (it only starts planning the query in the
+    background). The UI sends this first, on every debounced keystroke.
+  - `refine: true` (**stage 2, "refined"**): the query agent's plan (captions, keywords, negative terms)
+    is added as extra ranked lists and everything is fused with RRF. Waits for the LLM at most
+    `VOCALOCATE_LLM_TIMEOUT` seconds (default 8), then falls back to the rules plan. With `plan` (an
+    edited plan, same shape as `plan.plan` below) the agent is skipped and that plan is used.
+  - each result: `{"rank", "id", "name", "path", "project", "score" (RRF), "lexical" (bool: the file
+    name matched), "clap_score"? (raw query's CLAP cosine)}`; ids are the same as `/api/search`'s.
+  - `lists`: names of the fused lists, e.g. `["clap:query", "clap:a sword swishing…", "lexical",
+    "not:music"]`. `agent`: backend name ("rules", "openai", "anthropic", "local").
+  - `plan` (refined only): `{"plan": {"captions": [..], "keywords": [..], "negative": [..], "hint"},
+    "source": "llm:<backend>"|"rules"|"fallback"|"user", "ms", "cached", "error"?}` ("fallback": the
+    LLM failed or timed out, and `error` says why).
+  - `note`: present when CLAP is not usable yet (off, loading, or still embedding this library) and
+    the search matched file names only.
+  - 400 for an empty `text`, an unknown or unindexed library, or an invalid `plan`.
+- `POST /api/search` also takes `"hint_agent": true`: a hint longer than three words is replaced by a
+  short one (a cached LLM plan's `hint`, else the rules rewrite; never waits for a model), and the
+  reply gets `"hint_rewrite": {"from", "to", "source"}`.
+- `GET /api/status` also returns `agent`: `{"backend", "error"}` (`error` non-empty when the configured
+  backend could not be set up and the rules backend is used instead).
+
 Security: every request, GETs included, must have `Host` `127.0.0.1:<port>`, `localhost:<port>` or
 `[::1]:<port>` (blocks DNS rebinding). Every non-GET request must also carry `Content-Type:
 application/json` and, if present, an `Origin` equal to the server's own origin. Otherwise 403.
