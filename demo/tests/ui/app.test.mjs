@@ -185,7 +185,8 @@ test("the bar and progress strip describe each library state", async () => {
   const show = async (libs) => { app.set("GET /api/status", { status: 200, body: { ...READY(), libraries: libs } }); await app.w.poll(); };
   await show([{ ...scanning, name: "SFX" }]);
   assert.equal(app.$("#lib-sub").textContent, "Scanning 5 files…");
-  assert.match(app.$("#strip-text").textContent, /Scanning 5 files\. Search opens/);
+  assert.match(app.$("#strip-text").textContent, /Scanning 5 files\./);
+  assert.doesNotMatch(app.$("#strip-text").textContent, /Search opens/);
   await show([{ name: "SFX", state: "queued", roots: ["x"], message: "waiting for the GPU" }]);
   assert.equal(app.$("#lib-sub").textContent, "Indexing");
   assert.match(app.$("#strip-text").textContent, /Waiting for the GPU\./);
@@ -365,9 +366,12 @@ test("search waits for a library or model, retries on 503 and queues the latest 
   const st = { ...READY(), libraries: [{ name: "SFX", state: "indexing", roots: ["D:\\SFX"] }] };
   let n = 0;
   const app = await boot({ status: st, routes: { "POST /api/search": () => (++n === 1 ? { status: 503, body: { error: "warming up" } } : { status: 200, body: RESULTS() }) } });
+  assert.match(app.$("#r-empty").textContent, /Indexing SFX\s*\.\.\./);
+  assert.match(app.$("#r-empty").textContent, /record or upload a vocal imitation/i);
   app.w.chooseExample(READY().examples[0]);
   await flush();
-  assert.match(app.$("#notice").textContent, /runs as soon as the library's first model is ready/);
+  assert.match(app.$("#notice").textContent, /vocal imitation is ready/i);
+  assert.match(app.$("#r-empty").textContent, /search will start automatically when the library is ready/i);
   app.set("GET /api/status", { status: 200, body: READY() });
   await app.w.poll();
   await flush();

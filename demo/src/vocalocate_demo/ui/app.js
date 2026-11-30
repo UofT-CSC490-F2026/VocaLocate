@@ -479,7 +479,7 @@ function renderStrip() {
   if (pct == null) bar.removeAttribute("aria-valuenow"); else { bar.setAttribute("aria-valuenow", String(Math.round(pct))); bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100"); }
   const ready = l.models_ready && l.models_ready.length;
   const what = p && p.total ? `${num(p.done)} of ${plural(p.total, "file")}` : ((scanText(l) || "").replace(/…$/, "") || (l.message ? sentence(l.message).replace(/\.$/, "") : "Scanning"));
-  $("#strip-text").textContent = `Indexing ${l.name}: ${what}.` + (ready ? " Search is already on." : " Search opens when the first model is ready.") +
+  $("#strip-text").textContent = `Indexing ${l.name}: ${what}.` + (ready ? " Search is already on." : "") +
     (busy.length > 1 ? ` (${busy.length - 1} more queued)` : "");
 }
 
@@ -684,6 +684,7 @@ function setAudioQuery(samples, rate, label) {
   };
   syncExamples();
   renderTake();
+  if (!S.results) renderEmpty();
   requestSearch();
 }
 
@@ -854,6 +855,7 @@ async function chooseExample(ex) {
   if (ex.hint && S.status.text_state !== "off" && S.status.text_state !== "error") { S.hint = ex.hint; $("#hint").value = ex.hint; renderChips(); }
   syncExamples();
   renderTake();
+  if (!S.results) renderEmpty();
   requestSearch();
   try {
     const res = await fetch(q.url);
@@ -887,7 +889,7 @@ function requestSearch() {
       return;
     }
     S.waiting = true;
-    showNotice(S.lib ? "Your recording is ready. Search will start automatically when the library is ready." : "Add a library first: open Libraries at the top right.", "info");
+    showNotice(S.lib ? "Your vocal imitation is ready." : "Add a library first: open Libraries at the top right.", "info");
     return;
   }
   if (S.waiting) showNotice("");
@@ -955,9 +957,10 @@ function renderEmpty() {
     return;
   }
   if (!canSearch()) {
-    box.replaceChildren(el("h3", {}, lib.state === "error" ? `${lib.name} couldn't be indexed` : `Indexing ${lib.name}`),
+    box.replaceChildren(el("h3", {}, lib.state === "error" ? `${lib.name} couldn't be indexed` : `Indexing ${lib.name} ...`),
       el("p", {}, lib.state === "error" ? sentence(lib.message || "Indexing failed") + " Rescan it from Libraries."
-        : "Go ahead and record. Your search runs the moment the first model is ready."));
+        : S.query ? "Your search will start automatically when the library is ready."
+        : "In the meantime, record or upload a vocal imitation."));
     return;
   }
   box.replaceChildren(

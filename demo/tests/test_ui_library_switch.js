@@ -49,7 +49,7 @@ async function main() {
   // New folders on Unix and Windows clear old results, preserve inputs, and wait for readiness.
   await context.add('/new/B');
   assert.equal(s.lib, 'B'); assert.equal(s.results, null); assert.equal(s.query, query); assert.equal(s.hint, 'metallic');
-  assert.equal(s.waiting, true); assert.match(context.notices.at(-1), /automatically/);
+  assert.equal(s.waiting, true); assert.match(context.notices.at(-1), /vocal imitation is ready/i);
   context.receive(status([lib('A'), lib('B', 'scanning', '/new/B')]));
   assert.equal(searchCount(), 0);
   context.receive(status([lib('A'), lib('B', 'ready', '/new/B')]));
