@@ -198,3 +198,36 @@ def test_clap_warm_up_runs_one_text_forward_for_real_models(monkeypatch):
     clap.backend = "hf"
     clap.warm_up()
     assert seen == [["warm up"]] and clap.text_cache == {}
+
+
+def test_share_clap_never_copies_a_partial_matrix():
+    # Built while a re-index had dropped c1 from the warehouse: c1 has no CLAP row. A later index that has
+    # c1 back must build its own matrix, not inherit "c1 scores lowest".
+    a, b = _index(np.zeros((2, 2))), _index(np.zeros((2, 2)))
+    a.clap = ClapAudio(np.ones((1, 2), np.float32), np.array([0]), "v1")
+    assert not search.share_clap(a, b) and b.clap is None
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_ties_across_the_top_k_cut_rank_by_position(seed):
+    # Few distinct scores, so the k-th value is shared by clips on both sides of the cut.
+    rng = np.random.default_rng(seed)
+    n = int(rng.integers(2, 40))
+    idx = _index(np.c_[rng.integers(0, 4, n), np.zeros(n)].astype(np.float32))
+    q = np.array([1.0, 0.0], np.float32)
+    for k in range(1, n + 1):
+        assert [h["id"] for h in search.search(idx, q, k)] == _old_search(idx, q, k)
+
+
+def test_text_embedding_eviction_survives_a_concurrent_evict(monkeypatch):
+    clap = _clap()
+    monkeypatch.setattr(search, "TEXT_CACHE_SIZE", 1)
+
+    class Racy(dict):  # another request evicts the oldest entry between our lookup and our pop
+        def pop(self, key, *default):
+            super().pop(key, None)
+            return super().pop(key, *default)
+
+    clap.text_cache = Racy(a=np.ones(2, np.float32))
+    search.text_embedding(clap, "b")
+    assert list(clap.text_cache) == ["b"]

@@ -254,9 +254,12 @@ def share_clap(src: LibraryIndex | None, dst: LibraryIndex) -> bool:
     """Give `dst` the CLAP audio matrix of `src` when both list the same clips in the same order.
 
     The matrix belongs to the library, not to a model, so every model's index of a library and the
-    fresh index of an unchanged re-scan can share one copy. Never shared by position alone.
+    fresh index of an unchanged re-scan can share one copy. Never shared by position alone, and only a
+    complete matrix: one built while a re-index had dropped some of `src`'s clips from the warehouse
+    gives those clips the lowest text score, which must not carry over to an index that has them back.
     """
-    if src is None or src.clap is None or dst.clap is not None or src.clip_ids != dst.clip_ids:
+    if (src is None or src.clap is None or dst.clap is not None or src.clip_ids != dst.clip_ids
+            or len(src.clap.present) != len(src.clip_ids)):
         return False
     dst.clap = src.clap
     return True
@@ -307,7 +310,7 @@ def text_embedding(clap, text: str) -> np.ndarray:
     vec = cache.get(text)
     if vec is None:
         if len(cache) >= TEXT_CACHE_SIZE:
-            cache.pop(next(iter(cache)))  # oldest first: dicts keep insertion order
+            cache.pop(next(iter(cache), None), None)  # oldest first; another request may have evicted it
         vec = cache[text] = clap.embed_text([text])[0]
     return vec
 
@@ -348,8 +351,14 @@ def search(
 
         scores = fuse(voice[None], text[None], alpha)[0]
     k = max(0, min(k, len(scores)))
-    top = np.argpartition(-scores, k - 1)[:k] if 0 < k < len(scores) else np.arange(k)
-    top = top[np.lexsort((top, -scores[top]))]
+    if 0 < k < len(scores):
+        # Every clip scoring at least the k-th best, so a tie across the cut is settled by position below,
+        # not by whichever tied clips argpartition happened to put first.
+        kth = scores[np.argpartition(-scores, k - 1)[k - 1]]
+        top = np.flatnonzero(scores >= kth)
+    else:
+        top = np.arange(k)
+    top = top[np.lexsort((top, -scores[top]))][:k]
     return [
         {"rank": r + 1, "score": float(scores[i]), "path": index.paths[i], "project": index.projects[i],
          "id": int(i), "voice_score": float(voice[i])}
