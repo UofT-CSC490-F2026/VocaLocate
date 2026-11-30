@@ -236,6 +236,7 @@ test("a demo imitation searches, fills the hint and lists matches", async () => 
 test("result summaries cover ignored hints, slow searches and no matches", async () => {
   const app = await boot();
   app.ev(`S.query = { kind: "audio", b64: "AA", url: "blob:x", label: "x" }`);
+  app.ev("S.status.text_state = 'off'");
   app.ev(`S.results = ${JSON.stringify({ ...RESULTS(), ms: 12.3, folders: ["a"], text_ignored: "no text model", model_label: undefined })}; renderResults()`);
   assert.match(app.$("#r-sum").textContent, /in SFX, 12 ms, hint ignored: text model unavailable, M1$/);
   assert.equal(app.$("#r-sum .ms").title, "");

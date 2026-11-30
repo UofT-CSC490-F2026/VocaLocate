@@ -545,11 +545,12 @@ class AppState:
             return
         done = []
         try:
-            getattr(self.clap, "warm_up", lambda: None)()
             for idx in list(lib.indexes.values()):
                 if not any(_share_clap(d, idx) for d in done):
                     _clap_matrix(self.cfg, lib.name, idx, self.clap, lock=self.wh_lock)
                 done.append(idx)
+            # Last, not first: minutes of audio-tower batches above leave the text tower cold again.
+            getattr(self.clap, "warm_up", lambda: None)()
         except Exception:  # text hints then fall back to building it on the first hint
             log.exception("preparing text hints for %s failed", lib.name)
 
