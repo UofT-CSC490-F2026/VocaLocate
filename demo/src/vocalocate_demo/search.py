@@ -22,6 +22,7 @@ negatives at training time.
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -173,28 +174,49 @@ def cached_index(cfg: PipelineConfig, library: str, model_version: str, lock=Non
     )
 
 
+def lap(timings: dict | None, stage: str, t0: float) -> float:
+    """Add the milliseconds since `t0` to `timings[stage]` (if timings are being collected); return the new t0.
+
+    Search-path functions take an optional `timings` dict so the app can report where a query's time
+    went (the `timings` field of /api/search, and `vocalocate-demo latency`) without a profiler.
+    """
+    now = time.perf_counter()
+    if timings is not None:
+        timings[stage] = timings.get(stage, 0.0) + 1000 * (now - t0)
+    return now
+
+
 @torch.no_grad()
-def embed_query(path: Path, model: DualEncoder, tcfg: TrainConfig, cfg: PipelineConfig) -> np.ndarray:
+def embed_query(path: Path, model: DualEncoder, tcfg: TrainConfig, cfg: PipelineConfig,
+                timings: dict | None = None) -> np.ndarray:
     """Clean and featurise a recorded imitation exactly like the SFX, then embed it."""
+    t0 = time.perf_counter()
     res = clean_file(Path(path), cfg.audio)
     if res.status != "ok":
         raise ValueError(f"query {path} rejected by cleaning: {res.reject_reason}")
+    t0 = lap(timings, "clean", t0)
     mel = fit_frames(log_mel(res.audio, cfg.audio.sample_rate, cfg.features), tcfg.frames)
+    t0 = lap(timings, "log_mel", t0)
     model.eval()
     device = next(model.parameters()).device
-    return model.embed_imitation(torch.from_numpy(mel[None]).to(device)).cpu().numpy()[0]
+    out = model.embed_imitation(torch.from_numpy(mel[None]).to(device)).cpu().numpy()[0]
+    lap(timings, "encode", t0)
+    return out
 
 
-def text_scores(cfg: PipelineConfig, library: str, index: LibraryIndex, text: str, clap, lock=None) -> np.ndarray:
+def text_scores(cfg: PipelineConfig, library: str, index: LibraryIndex, text: str, clap, lock=None,
+                timings: dict | None = None) -> np.ndarray:
     """CLAP text-hint scores for every library clip (step 4 of the product flow). Audio embeddings are cached."""
     from .text import cached_audio_embeddings
 
+    t0 = time.perf_counter()
     with lock if lock is not None else nullcontext():
         rows = warehouse.query(
             cfg,
             f"SELECT clip_id, clean_path FROM clips WHERE source = {_sql_str('library_' + library)} AND status = 'ok'",
         )
     clean = dict(rows)
+    t0 = lap(timings, "warehouse", t0)
     # While a re-index runs, the index may still hold clips the new scan dropped (deleted files): score
     # only the clips that are still in the warehouse and give the rest the lowest score (finite, so the
     # z-normalised fusion stays well defined).
@@ -203,9 +225,13 @@ def text_scores(cfg: PipelineConfig, library: str, index: LibraryIndex, text: st
     scores = np.zeros(len(index.clip_ids), dtype=np.float32)
     if ids:
         audio = cached_audio_embeddings(cfg, f"library_{library}__clap", ids, [clean[c] for c in ids], clap)
-        got = audio @ clap.embed_text([text])[0]
+        t0 = lap(timings, "clap_audio", t0)
+        query = clap.embed_text([text])[0]
+        t0 = lap(timings, "text_embed", t0)
+        got = audio @ query
         scores[:] = got.min()
         scores[present] = got
+        lap(timings, "text_score", t0)
     return scores
 
 

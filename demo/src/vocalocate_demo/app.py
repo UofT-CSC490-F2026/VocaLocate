@@ -123,6 +123,13 @@ def text_scores(*args, **kwargs):
 
     return fn(*args, **kwargs)
 
+def _lap(timings: dict, stage: str, t0: float) -> float:
+    """search.lap without importing the engine: add the ms since t0 to timings[stage], return the new t0."""
+    now = time.perf_counter()
+    timings[stage] = timings.get(stage, 0.0) + 1000 * (now - t0)
+    return now
+
+
 UI_DIR = Path(__file__).parent / "ui"
 # Order shown in the UI; the first one present is the default. `shared` is the recipe's shared
 # encoder + augmentation (no mining), the model chosen for the app: it ties the QVIM 2025 winners'
@@ -576,7 +583,9 @@ class AppState:
             raise ValueError(f"library {library!r} is not indexed for model {model_name!r} yet")
         idx = lib.indexes[model_name]
         model, tcfg, version = self.model(model_name)
-        t0 = time.time()
+        # Per-stage milliseconds for the response's `timings` (the UI and `vocalocate-demo latency` read them).
+        start = t0 = time.perf_counter()
+        timings: dict[str, float] = {}
         audio_key = hashlib.sha256(audio).hexdigest()
         reused = []
         vec = self.query_cache.get((audio_key, version))
@@ -584,11 +593,13 @@ class AppState:
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
                 f.write(audio)
                 tmp = Path(f.name)
+            t0 = _lap(timings, "write_tmp", t0)
             try:
-                vec = embed_query(tmp, model, tcfg, self.cfg)
+                vec = embed_query(tmp, model, tcfg, self.cfg, timings)
             finally:
                 tmp.unlink(missing_ok=True)
             self.query_cache[(audio_key, version)] = vec
+            t0 = time.perf_counter()
         else:
             reused.append("query embedding")
         text = text.strip()
@@ -601,12 +612,14 @@ class AppState:
             key = text.lower()
             scores_text = idx.text_score_cache.get(key)
             if scores_text is None:
-                scores_text = text_scores(self.cfg, library, idx, text, self.clap, lock=self.wh_lock)
+                scores_text = text_scores(self.cfg, library, idx, text, self.clap, lock=self.wh_lock, timings=timings)
                 idx.text_score_cache[key] = scores_text
+                t0 = time.perf_counter()
             else:
                 reused.append("text scores")
             alpha = float(self.alphas.get(model_name, 0.5))
         hits = search(idx, vec, k=min(k, len(idx.clip_ids)), text=scores_text, alpha=alpha if alpha is not None else 0.5)
+        t0 = _lap(timings, "rank", t0)
         position = {p: i for i, p in enumerate(idx.paths)}
         voice = idx.vectors @ vec
         for h in hits:
@@ -616,6 +629,8 @@ class AppState:
             h["voice_score"] = float(voice[i])
             if scores_text is not None:
                 h["text_score"] = float(scores_text[i])
+        _lap(timings, "annotate", t0)
+        timings["total"] = 1000 * (time.perf_counter() - start)
         out = {
             "library": library,
             "model": model_name,
@@ -625,7 +640,8 @@ class AppState:
             "results": hits,
             "searched": len(idx.clip_ids),
             "folders": lib.folders,
-            "ms": round(1000 * (time.time() - t0), 1),
+            "ms": round(timings["total"], 1),
+            "timings": {k: round(v, 3) for k, v in timings.items()},
             "reused": reused,
         }
         if ignored:
