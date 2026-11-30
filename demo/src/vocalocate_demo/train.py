@@ -199,8 +199,9 @@ def save(model: DualEncoder, path, cfg: TrainConfig, extra: dict | None = None) 
     torch.save({"state": model.state_dict(), "hparams": model.hparams, "train": asdict(cfg), **(extra or {})}, path)
 
 
-def load(path, device: str = "auto") -> tuple[DualEncoder, TrainConfig, dict]:
-    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+def load(path, device: str = "auto", weights_only: bool = False) -> tuple[DualEncoder, TrainConfig, dict]:
+    """weights_only=True (the app) refuses pickles that could run code; our checkpoints load either way."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=weights_only)
     known = set(TrainConfig.__dataclass_fields__)
     cfg = TrainConfig(**{**{k: v for k, v in ckpt["train"].items() if k in known}, "device": device})
     model = DualEncoder(**ckpt["hparams"])

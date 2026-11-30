@@ -36,7 +36,9 @@ owns `src/vocalocate_demo/ui/*` only. Neither edits the other's files.
 
 ```
 lake/                       pipeline lake (library index, features, cached embeddings)
-lake/models/<source>/*.pt   installed models (+ fusion.json); source default "installed"
+lake/models/<source>/*.pt   served models (+ fusion.json, manifest.json); source default "installed"
+lake/models/<source>/releases/<id>/   immutable copies of the last 5 imported releases (rollback)
+lake/models/<source>/releases/history.json   [{"release", "activated_at"}], oldest first
 settings.json               {"libraries": [{"name", "roots"}], "model": "metadata", "text": true, "autostart": false}
 server.json                 {"pid", "port", "token"?} written by the running backend
 logs/server.log
@@ -78,12 +80,38 @@ New:
   server's machine, topmost; null if cancelled or no GUI available → UI falls back to a text field).
 - `DELETE /api/libraries/<name>` → 200; forgets it (settings + in-memory; cached files may stay).
 - `POST /api/libraries/<name>/rescan` → 202.
-- `POST /api/models/import` {"path"} → 200 `{"models": [...]}`; copies `*.pt` (+fusion.json) into the
-  data dir and loads them (waits for the engine import if boot is still running). 400 with a clear
-  message if the folder has no models.
+- `POST /api/models/import` {"path"} → 200 `{"models": [...], "release": {...}}`; installs the folder as
+  a release (see "Model releases") and loads it (waits for the engine import if boot is still
+  running). 400 with a clear message if the folder has no models, a checkpoint does not load, its
+  `fusion.json` was tuned on other checkpoints, or a file no longer matches the folder's `manifest.json`.
+- `GET  /api/models/releases` → `{"active": {release, models, fusion, provenance, modified} | null,
+  "fusion_note", "releases": [... newest first, each with "activated_at"], "rollback": bool}`.
+- `POST /api/models/rollback` {"release"?} → 200 like import; reinstalls a kept release (default: the
+  most recent one that is not active). Its library embeddings are still cached, so nothing is
+  re-embedded. 400 if there is no earlier release, the id is unknown, or its files were changed.
 - `POST /api/settings` {"model"?, "autostart"?, "text"?} → 200 new settings.
 - `POST /api/reveal` {"library", "id"} → opens the file's folder with the file selected (Explorer
   `/select,`), only for indexed files.
+
+## Model releases
+
+A release is a folder of `<name>.pt` + optional `fusion.json` + `manifest.json` (written by `train`,
+`recipe` and `recipe-text`, or by `vocalocate-demo release <folder> --write`). The manifest records each
+file's SHA-256, each checkpoint's `model_version`, seed, preprocessing and best validation MRR, the fusion
+α and the CLAP model it was tuned with, and the training provenance (source, seed, code commit, time). The
+id `r-<12 hex>` is a hash of the file hashes. `fusion.json` lists the hash of each checkpoint its α was
+tuned on (`"checkpoints"`).
+
+Import rules: a release is exactly the folder's contents (installed models it lacks are removed; no
+`fusion.json` means α = 0.5 for every model). If the folder has a `manifest.json`, every file must
+match it. Each checkpoint must load with `torch.load(weights_only=True)`. The verified copy is published
+into `releases/<id>/` by one rename, then installed file by file, `manifest.json` last.
+
+Serving rules: α from `fusion.json` is dropped (α = 0.5, with `fusion_note` saying why) for a model
+whose checkpoint is not the one it was tuned on, and for every model when the loaded CLAP is not the
+one it was tuned with. Library embeddings are cached per `<model_version>@<first 12 hex of the
+checkpoint's SHA-256>`, so a retrained checkpoint that kept its label is re-embedded. `/api/status`
+carries `release` (the active id) and `fusion_note`.
 
 Security: every request, GETs included, must have `Host` `127.0.0.1:<port>`, `localhost:<port>` or
 `[::1]:<port>` (blocks DNS rebinding). Every non-GET request must also carry `Content-Type:

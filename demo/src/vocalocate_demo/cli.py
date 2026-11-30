@@ -13,6 +13,7 @@
     recipe-text  the text-hint test on saved recipe models
     app       the VocaLocate web app: index folders, record an imitation, search, preview, drag out
     serve     the desktop app's backend, headless, from the per-user data dir (what `vocalocate` starts)
+    release   check a model folder against its manifest.json (or write one) before the app imports it
 """
 
 from __future__ import annotations
@@ -173,6 +174,12 @@ def _parser() -> argparse.ArgumentParser:
     sv = sub.add_parser("serve", help="run the desktop app's backend headless from the data dir (no other flags needed)")
     sv.add_argument("--home", type=Path, help="data dir (default: VOCALOCATE_HOME or the per-user app data dir)")
     sv.add_argument("--port", type=int, help="first port to try (default 8765, else the next free one)")
+
+    rl = sub.add_parser("release", help="check a model folder (*.pt + fusion.json) against its manifest.json")
+    rl.add_argument("folder", type=Path)
+    rl.add_argument("--write", action="store_true",
+                    help="(re)write manifest.json for the files there now, keeping any recorded provenance")
+    rl.add_argument("--source", help="with --write and no earlier manifest: the source the models were trained on")
 
     sm = sub.add_parser("summarize", help="average several runs' results.json (mean ± std over seeds)")
     sm.add_argument("runs", type=Path, nargs="+", help="workdirs or results.json files")
@@ -352,6 +359,20 @@ def main(argv: list[str] | None = None) -> int:
         clap = ClapScorer(args.clap_model, backend="hf", device="cpu")
         t = clap.embed_text(["metallic", "a dog barking"])
         print(f"CLAP {args.clap_model}: text embedding {t.shape}, cos(metallic, dog) = {float(t[0] @ t[1]):.3f}")
+    elif args.command == "release":
+        from .names import APP_MODELS
+        from .release import ReleaseError, refresh_manifest, summary, verify
+
+        try:
+            man = refresh_manifest(args.folder, APP_MODELS, source=args.source) if args.write                 else verify(args.folder, APP_MODELS)
+        except ReleaseError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        if man is None or not man["models"]:
+            print(f"error: no app models (shared, metadata, retrieval, baseline, random) in {args.folder}",
+                  file=sys.stderr)
+            return 1
+        print(json.dumps(summary(man), indent=2))
     elif args.command == "summarize":
         from .summarize import summarize
 

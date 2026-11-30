@@ -71,11 +71,13 @@ import torch.nn.functional as F
 
 from vocalocate_pipeline.config import PipelineConfig
 
+from . import release
 from . import train as T
 from .augment import augment_batch
 from .data import Dataset, SFXMeta, fit_frames, load_dataset
 from .evaluate import evaluate_split
 from .mining import METADATA_TIERS, relation
+from .names import APP_MODELS
 from .model import DualEncoder
 
 log = logging.getLogger(__name__)
@@ -565,4 +567,5 @@ def run_recipe_suite(cfg: PipelineConfig, source: str, tcfg: T.TrainConfig, name
                  f", {bench} MRR {entry['benchmark'][bench]['mrr']:.3f}" if bench and "benchmark" in entry else "")
     if write_results:
         (out / "results.json").write_text(json.dumps(results, indent=2, default=str), encoding="utf-8")
+        release.write_manifest(out, APP_MODELS, source=source, seed=tcfg.seed)
     return results

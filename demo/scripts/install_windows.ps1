@@ -28,11 +28,17 @@ $demo = Get-ChildItem $Wheels -Filter "vocalocate_demo-*.whl" | Select-Object -F
 & $py -m pip install -q --disable-pip-version-check $pipeline.FullName "$($demo.FullName)[text]"
 
 if ($Models) {
+    # Refuse a folder whose files no longer match its manifest.json, or whose fusion.json was tuned on
+    # other checkpoints; the app's "Import models" applies the same checks (see demo/README.md).
+    & $py -m vocalocate_demo.cli release $Models | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "The models in $Models failed verification; see the message above." }
     $dest = Join-Path $homeDir "lake\models\installed"
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item (Join-Path $Models "*.pt") $dest -Force
-    $fusion = Join-Path $Models "fusion.json"
-    if (Test-Path $fusion) { Copy-Item $fusion $dest -Force }
+    foreach ($f in "fusion.json", "manifest.json") {
+        $src = Join-Path $Models $f
+        if (Test-Path $src) { Copy-Item $src $dest -Force } else { Remove-Item (Join-Path $dest $f) -ErrorAction SilentlyContinue }
+    }
 }
 
 & $py -m vocalocate_demo.desktop --install-shortcut
