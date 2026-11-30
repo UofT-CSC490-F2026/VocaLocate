@@ -52,6 +52,8 @@ class ClapScorer:
     def __init__(self, model_name: str = DEFAULT_CLAP, device: str = "auto", backend: str = "hf", batch_size: int = 32):
         self.model_name, self.backend, self.batch_size = model_name, backend, batch_size
         self.version = f"clap:{model_name}" if backend == "hf" else "clap:fake"
+        # Hint -> text embedding (search.text_embedding): typing a hint the user already tried costs no forward.
+        self.text_cache: dict[str, np.ndarray] = {}
         if backend == "fake":
             return
         if backend != "hf":

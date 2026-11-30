@@ -34,7 +34,6 @@ import queue
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import traceback
@@ -122,6 +121,41 @@ def text_scores(*args, **kwargs):
     from .search import text_scores as fn
 
     return fn(*args, **kwargs)
+
+def _clap_matrix(*args, **kwargs):
+    from .search import clap_matrix as fn
+
+    return fn(*args, **kwargs)
+
+
+def _share_clap(src, dst) -> bool:
+    from .search import share_clap
+
+    return share_clap(src, dst)
+
+
+def _clap_busy() -> bool:
+    from .search import clap_busy
+
+    return clap_busy()
+
+
+def _prepare_query_path(model, tcfg, version: str, cache: Path) -> None:
+    """Move model-load work off the first query: attach the ONNX Runtime query encoder when it applies
+    (ort.py; CPU only, same embeddings), then run one dummy query forward so the first real search does
+    not pay for allocator and kernel set-up."""
+    import torch
+
+    from .ort import query_encoder
+
+    model.query_encoder = query_encoder(model, tcfg, version, cache)
+    mel = np.zeros((1, model.hparams["n_mels"], tcfg.frames), np.float32)
+    if model.query_encoder is not None:
+        model.query_encoder(mel)
+    else:
+        with torch.no_grad():
+            model.embed_imitation(torch.from_numpy(mel).to(next(model.parameters()).device))
+
 
 def _lap(timings: dict, stage: str, t0: float) -> float:
     """search.lap without importing the engine: add the ms since t0 to timings[stage], return the new t0."""
@@ -289,6 +323,8 @@ class AppState:
             with self.model_lock:
                 self.clap = ClapScorer(device=self.device)
             self.text_state, self.text_error = "ready", ""
+            for lib in list(self.libraries.values()):  # libraries indexed while CLAP was loading
+                self.warm_text(lib)
         except Exception as exc:
             log.exception("loading CLAP failed")
             self.text_state, self.text_error = "error", f"{type(exc).__name__}: {exc}"
@@ -384,6 +420,7 @@ class AppState:
                 if not path.exists():
                     raise KeyError(f"no trained model {name!r} in {path.parent}")
                 model, tcfg, ckpt = _train().load(path, device=self.device)
+                _prepare_query_path(model, tcfg, ckpt["model_version"], self.cfg.lake_root / "models" / ".onnx")
                 self.models[name] = (model, tcfg, ckpt["model_version"])
             return self.models[name]
 
@@ -496,6 +533,25 @@ class AppState:
     def _current(self, lib: Library) -> bool:
         return self.libraries.get(lib.name) is lib
 
+    def warm_text(self, lib: Library) -> None:
+        """Build the library's CLAP audio matrix now, at index time, so no text hint waits for it.
+
+        Before, the first hint on a library CLAP-embedded every clip on the query path (minutes on a
+        CPU for a few thousand sounds), and every new hint re-read the library's Parquet part. Runs
+        after each index and once CLAP finishes loading; a no-op without CLAP or when already built.
+        While it runs, hints on this library are answered voice-only (`text_ignored`).
+        """
+        if self.clap is None or not lib.indexes:
+            return
+        done = []
+        try:
+            for idx in list(lib.indexes.values()):
+                if not any(_share_clap(d, idx) for d in done):
+                    _clap_matrix(self.cfg, lib.name, idx, self.clap, lock=self.wh_lock)
+                done.append(idx)
+        except Exception:  # text hints then fall back to building it on the first hint
+            log.exception("preparing text hints for %s failed", lib.name)
+
     def _index(self, lib: Library) -> None:
         with self.index_lock:
             if not self._current(lib):  # deleted or replaced while waiting
@@ -550,9 +606,12 @@ class AppState:
                             lib.indexes[name] = idx
                     lib.summary[name] = {"embedded": idx.n_embedded, "cached": len(idx.clip_ids) - idx.n_embedded,
                                          "sec": round(time.time() - t0, 1)}
+                for name, idx in fresh.items():  # an unchanged re-scan keeps its CLAP matrix (same clips, same order)
+                    _share_clap(lib.indexes.get(name), idx)
                 with self.lock:
                     lib.indexes = fresh
                 lib.state, lib.message, lib.finished = "ready", "Ready to search", time.time()
+                self.warm_text(lib)
             except Exception as exc:  # report to the UI instead of killing the thread silently
                 log.exception("indexing %s failed", lib.name)
                 lib.progress = None
@@ -590,14 +649,7 @@ class AppState:
         reused = []
         vec = self.query_cache.get((audio_key, version))
         if vec is None:
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-                f.write(audio)
-                tmp = Path(f.name)
-            t0 = _lap(timings, "write_tmp", t0)
-            try:
-                vec = embed_query(tmp, model, tcfg, self.cfg, timings)
-            finally:
-                tmp.unlink(missing_ok=True)
+            vec = embed_query(audio, model, tcfg, self.cfg, timings)  # decoded in memory, no temp file
             self.query_cache[(audio_key, version)] = vec
             t0 = time.perf_counter()
         else:
@@ -608,6 +660,9 @@ class AppState:
             # Never fail a search over the hint: rank by voice and say why the hint was not used.
             ignored = ("text hints are still loading; showing voice-only results" if self.text_state == "loading"
                        else self.text_error or "text hints are off; start the app with --text to use them")
+        elif text and idx.text_score_cache.get(text.lower()) is None and idx.clap is None and _clap_busy():
+            # CLAP is embedding a library in the background (warm_text): don't hold the search for minutes.
+            ignored = "text hints are still being prepared for this library; showing voice-only results"
         elif text:
             key = text.lower()
             scores_text = idx.text_score_cache.get(key)
@@ -620,15 +675,10 @@ class AppState:
             alpha = float(self.alphas.get(model_name, 0.5))
         hits = search(idx, vec, k=min(k, len(idx.clip_ids)), text=scores_text, alpha=alpha if alpha is not None else 0.5)
         t0 = _lap(timings, "rank", t0)
-        position = {p: i for i, p in enumerate(idx.paths)}
-        voice = idx.vectors @ vec
-        for h in hits:
-            i = position[h["path"]]
-            h["id"] = i
+        for h in hits:  # search() already gives each hit its position `id` and `voice_score`
             h["name"] = Path(h["path"]).name
-            h["voice_score"] = float(voice[i])
             if scores_text is not None:
-                h["text_score"] = float(scores_text[i])
+                h["text_score"] = float(scores_text[h["id"]])
         _lap(timings, "annotate", t0)
         timings["total"] = 1000 * (time.perf_counter() - start)
         out = {

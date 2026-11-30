@@ -10,7 +10,6 @@ import soundfile as sf
 from vocalocate_pipeline.config import PipelineConfig
 from vocalocate_demo import latency
 from vocalocate_demo import train as T
-from vocalocate_demo.app import AppState
 from vocalocate_demo.cli import main
 from vocalocate_demo.model import DualEncoder
 from vocalocate_demo.text import ClapScorer
@@ -76,8 +75,7 @@ def test_run_latency_with_text_and_http(tmp_path):
     assert (tmp_path / "out" / "latency.md").read_text(encoding="utf-8") == md
 
 
-def test_run_latency_voice_only_without_precompute(tmp_path, monkeypatch):
-    monkeypatch.delattr(AppState, "warm_text", raising=False)
+def test_run_latency_voice_only(tmp_path, monkeypatch):
     monkeypatch.setattr(latency, "_git_sha", lambda: None)
     cfg = PipelineConfig(lake_root=tmp_path / "lake", workers=1)
     res = latency.run_latency(cfg, [_sounds(tmp_path / "sfx", 4)], [next(_sounds(tmp_path / "q", 1).glob("*.wav"))],

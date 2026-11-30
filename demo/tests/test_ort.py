@@ -1,0 +1,114 @@
+"""The optional ONNX Runtime query encoder: real export when onnxruntime is installed, fakes for every fallback."""
+
+import importlib.util
+import sys
+import types
+
+import numpy as np
+import pytest
+import torch
+
+from vocalocate_demo import ort
+from vocalocate_demo.model import DualEncoder
+from vocalocate_demo.train import TrainConfig
+
+HAS_ORT = importlib.util.find_spec("onnxruntime") is not None
+
+
+def _model(encoder="cnn"):
+    torch.manual_seed(0)
+    return DualEncoder(n_mels=32, dim=16, width=4, frames=48, encoder=encoder, pretrained=None, shared=True).eval()
+
+
+@pytest.mark.skipif(not HAS_ORT, reason="onnxruntime not installed")
+def test_real_export_matches_torch_and_is_cached(tmp_path):
+    model, tcfg = _model("mobilenetv3"), TrainConfig(frames=48)  # the app's encoder, random weights
+    enc = ort.query_encoder(model, tcfg, "v1", tmp_path)
+    assert isinstance(enc, ort.OrtQueryEncoder) and enc.path.parent == tmp_path
+    x = np.random.default_rng(1).standard_normal((3, 32, 48)).astype(np.float32)
+    with torch.no_grad():
+        ref = model.embed_imitation(torch.from_numpy(x)).numpy()
+    assert np.allclose(enc(x), ref, atol=1e-5)  # dynamic batch axis
+    mtime = enc.path.stat().st_mtime_ns
+    assert ort.query_encoder(model, tcfg, "v1", tmp_path).path.stat().st_mtime_ns == mtime  # not re-exported
+
+
+class _FakeSession:
+    def __init__(self, path, opts, providers):
+        self.scale = float(open(path).read() or 1)
+
+    def get_inputs(self):
+        return [types.SimpleNamespace(name="mel")]
+
+    def run(self, _, feeds):
+        x = feeds["mel"]
+        return [self.scale * self.model.embed_imitation(torch.from_numpy(x)).detach().numpy()]
+
+
+@pytest.fixture
+def fake_ort(monkeypatch):
+    """A stand-in onnxruntime whose session runs the torch model (scaled, to fake a bad export)."""
+    mod = types.SimpleNamespace(
+        SessionOptions=lambda: types.SimpleNamespace(),
+        GraphOptimizationLevel=types.SimpleNamespace(ORT_ENABLE_ALL=99),
+        InferenceSession=_FakeSession,
+    )
+    monkeypatch.setitem(sys.modules, "onnxruntime", mod)
+    real_find = importlib.util.find_spec
+    monkeypatch.setattr(ort.importlib.util, "find_spec",
+                        lambda name, *a: object() if name == "onnxruntime" else real_find(name, *a))
+    return mod
+
+
+def test_fallbacks_keep_torch(tmp_path, monkeypatch, fake_ort):
+    model, tcfg = _model(), TrainConfig(frames=48)
+    _FakeSession.model = model
+
+    def export(m, n_mels, frames, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(scale)
+        return path
+
+    monkeypatch.setattr(ort, "export_imitation", export)
+    scale = "1"
+    enc = ort.query_encoder(model, tcfg, "good", tmp_path)
+    assert enc is not None and enc.input == "mel"
+    assert ort.query_encoder(model, tcfg, "good", tmp_path, check=False) is not None
+    scale = "-1"  # an export that flips the embedding fails the agreement check and is deleted
+    assert ort.query_encoder(model, tcfg, "bad", tmp_path) is None
+    assert len(list(tmp_path.glob("*.onnx"))) == 1
+    monkeypatch.setenv("VOCALOCATE_ORT", "0")
+    assert ort.query_encoder(model, tcfg, "good", tmp_path) is None
+    monkeypatch.delenv("VOCALOCATE_ORT")
+    meta = types.SimpleNamespace(type="meta")
+    monkeypatch.setattr(model, "parameters", lambda: iter([types.SimpleNamespace(device=meta)]))
+    assert ort.query_encoder(model, tcfg, "good", tmp_path) is None  # not on the CPU
+
+
+def test_no_onnxruntime(tmp_path, monkeypatch):
+    real_find = importlib.util.find_spec
+    monkeypatch.setattr(ort.importlib.util, "find_spec",
+                        lambda name, *a: None if name == "onnxruntime" else real_find(name, *a))
+    assert ort.query_encoder(_model(), TrainConfig(frames=48), "v", tmp_path) is None
+
+
+def test_export_guard(monkeypatch):
+    real_find = importlib.util.find_spec
+    monkeypatch.setattr(ort.importlib.util, "find_spec",
+                        lambda name, *a: object() if name == "onnx" else real_find(name, *a))
+    assert isinstance(ort._export_guard(), type(ort.nullcontext()))  # onnx installed: nothing patched
+    monkeypatch.setattr(ort.importlib.util, "find_spec",
+                        lambda name, *a: None if name == "onnx" else real_find(name, *a))
+    with ort._export_guard():
+        from torch.onnx._internal.torchscript_exporter import onnx_proto_utils
+
+        assert onnx_proto_utils._add_onnxscript_fn(b"x", {}) == b"x"
+    monkeypatch.setitem(sys.modules, "torch.onnx._internal.torchscript_exporter", None)
+    assert isinstance(ort._export_guard(), type(ort.nullcontext()))  # unknown torch layout
+
+
+@pytest.mark.skipif(not HAS_ORT, reason="onnxruntime not installed")
+def test_an_unexportable_model_falls_back_to_torch(tmp_path, caplog):
+    # The small CNN pools to a size that depends on the input, which the TorchScript exporter rejects.
+    assert ort.query_encoder(_model("cnn"), TrainConfig(frames=48), "cnn", tmp_path) is None
+    assert "using PyTorch" in caplog.text and not list(tmp_path.glob("*"))

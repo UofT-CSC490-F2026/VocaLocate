@@ -176,7 +176,6 @@ def run_latency(cfg: PipelineConfig, roots: list[Path], queries: list[Path], mod
     state.model(name)
     meta["model_load_ms"] = 1000 * (time.perf_counter() - t0)
     rec = _Recorder()
-    warm = getattr(state, "warm_text", None)
 
     lib = Library(name="real", roots=[str(Path(r).resolve()) for r in roots])
     state.libraries[lib.name] = lib
@@ -192,10 +191,11 @@ def run_latency(cfg: PipelineConfig, roots: list[Path], queries: list[Path], mod
         meta["clap_load_ms"] = 1000 * (time.perf_counter() - t0)
         meta["clap_cached_before_first_hint"] = (cfg.lake_root / "gold").exists() and any(
             (cfg.lake_root / "gold").rglob("library_real__clap*"))
-        if warm is not None:  # index-time CLAP precompute (absent before it existed: the first hint pays)
-            t0 = time.perf_counter()
-            warm(lib)
-            meta["clap_precompute_ms"] = 1000 * (time.perf_counter() - t0)
+        # Index-time CLAP precompute, as the app runs it when CLAP finishes loading (AppState.warm_text). The
+        # BEFORE baseline (git cda5d70) had no precompute, so its first hint embedded the library instead.
+        t0 = time.perf_counter()
+        state.warm_text(lib)
+        meta["clap_precompute_ms"] = 1000 * (time.perf_counter() - t0)
 
     def search(library, i, text="", scenario=None, size=None, clear=True):
         if clear:
@@ -236,9 +236,9 @@ def run_latency(cfg: PipelineConfig, roots: list[Path], queries: list[Path], mod
         t0 = time.perf_counter()
         syn = synthetic_library(state, "real", name, n, rng)
         built = {"build_ms": 1000 * (time.perf_counter() - t0)}
-        if state.clap is not None and warm is not None:
+        if state.clap is not None:
             t0 = time.perf_counter()
-            warm(state.libraries[syn])
+            state.warm_text(state.libraries[syn])
             built["clap_precompute_ms"] = 1000 * (time.perf_counter() - t0)
         meta.setdefault("synthetic", {})[str(n)] = built
         search(syn, 0, clear=False)  # the query embedding is cached from here on: these rows time ranking
