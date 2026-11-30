@@ -541,11 +541,14 @@ class AppState:
         after each index and once CLAP finishes loading; a no-op without CLAP or when already built.
         While it runs, hints on this library are answered voice-only (`text_ignored`).
         """
-        if self.clap is None or not lib.indexes:
+        indexes = lib.indexes
+        if self.clap is None or not indexes:
             return
         done = []
         try:
-            for idx in list(lib.indexes.values()):
+            for idx in list(indexes.values()):
+                if not self._current(lib) or lib.indexes is not indexes:
+                    return  # deleted, or re-indexed since: the newer index warms its own matrices
                 if not any(_share_clap(d, idx) for d in done):
                     _clap_matrix(self.cfg, lib.name, idx, self.clap, lock=self.wh_lock)
                 done.append(idx)
@@ -555,9 +558,17 @@ class AppState:
             log.exception("preparing text hints for %s failed", lib.name)
 
     def _index(self, lib: Library) -> None:
+        # The CLAP precompute takes minutes on a CPU, so it runs after index_lock is released (still on this
+        # library's index thread): other libraries index meanwhile, and warm_text stops if this one is
+        # deleted or re-indexed.
+        if self._index_locked(lib):
+            self.warm_text(lib)
+
+    def _index_locked(self, lib: Library) -> bool:
+        """Index `lib` under index_lock; True when it finished and is still the current library."""
         with self.index_lock:
             if not self._current(lib):  # deleted or replaced while waiting
-                return
+                return False
             try:
                 lib.started = time.time()
                 gone = [r for r in lib.roots if not Path(r).is_dir()]
@@ -566,7 +577,7 @@ class AppState:
                     lib.state, lib.finished = "error", time.time()
                     lib.message = (f"folder not found: {gone[0]} (reconnect the drive, or remove and re-add the "
                                    "library); searching the last index" if lib.indexes else f"folder not found: {gone[0]}")
-                    return
+                    return False
                 load_engine()
                 from vocalocate_pipeline.flow_functions.audio import AUDIO_EXTENSIONS
 
@@ -601,7 +612,7 @@ class AppState:
                                         scan=i == 0, lock=self.wh_lock, progress=progress)
                     lib.progress = None
                     if not self._current(lib):
-                        return
+                        return False
                     fresh[name] = idx
                     if incremental:
                         with self.lock:
@@ -613,11 +624,12 @@ class AppState:
                 with self.lock:
                     lib.indexes = fresh
                 lib.state, lib.message, lib.finished = "ready", "Ready to search", time.time()
-                self.warm_text(lib)
+                return self._current(lib)
             except Exception as exc:  # report to the UI instead of killing the thread silently
                 log.exception("indexing %s failed", lib.name)
                 lib.progress = None
                 lib.state, lib.message, lib.finished = "error", f"{type(exc).__name__}: {exc}", time.time()
+                return False
 
     def default_library(self) -> str:
         if "default" in self.libraries or not self.libraries:

@@ -1,5 +1,6 @@
 """AppState's latency work: index-time CLAP precompute (warm_text), hints during a precompute, timings, query path set-up."""
 
+import threading
 import types
 
 import numpy as np
@@ -42,6 +43,7 @@ def test_warm_text_builds_once_per_clip_list(tmp_path, monkeypatch):
     _state(tmp_path).warm_text(lib)  # no CLAP: nothing to do
     warmed = []
     state = _state(tmp_path, clap=types.SimpleNamespace(warm_up=lambda: warmed.append(1)))
+    state.libraries["lib"] = lib
     state.warm_text(lib)  # no index yet
     assert built == [] and warmed == []
     lib.indexes = {"a": _index("xyz"), "b": _index("xyz"), "c": _index("zyx")}
@@ -56,7 +58,9 @@ def test_warm_text_failure_is_logged_not_raised(tmp_path, monkeypatch, caplog):
 
     monkeypatch.setattr(app, "_clap_matrix", boom)
     lib = Library("lib", [], indexes={"a": _index("xy")})
-    _state(tmp_path, clap=object()).warm_text(lib)
+    state = _state(tmp_path, clap=object())
+    state.libraries["lib"] = lib
+    state.warm_text(lib)
     assert "preparing text hints for lib failed" in caplog.text
 
 
@@ -118,3 +122,102 @@ def test_prepare_query_path_with_and_without_ort(tmp_path, monkeypatch):
     monkeypatch.setattr(ort, "query_encoder", lambda *a: lambda mel: calls.append(mel.shape))
     app._prepare_query_path(model, tcfg, "v", tmp_path)
     assert calls == [(1, 128, 64)]
+
+
+def _blocking_builds(monkeypatch):
+    """_clap_matrix that blocks until released; returns (started, release, built)."""
+    started, release, built = threading.Event(), threading.Event(), []
+
+    def build(cfg, library, idx, clap, lock=None):
+        built.append(idx)
+        started.set()
+        assert release.wait(10)
+        idx.clap = ClapAudio(np.ones((len(idx.clip_ids), 2), np.float32), np.arange(len(idx.clip_ids)), "v")
+        return idx.clap
+
+    monkeypatch.setattr(app, "_clap_matrix", build)
+    return started, release, built
+
+
+def _two_model_state(tmp_path, monkeypatch, scans):
+    state = _state(tmp_path, clap=types.SimpleNamespace(version="v"))
+    state.models.update(shared=(None, None, "va"), metadata=(None, None, "vb"))
+    monkeypatch.setattr(state, "available_models", lambda: ["shared", "metadata"])
+    it = iter(scans)
+    monkeypatch.setattr(app, "index_library", lambda *a, **k: _index(next(it)))
+    return state
+
+
+def test_precompute_runs_after_index_lock_is_released(tmp_path, monkeypatch):
+    started, release, built = _blocking_builds(monkeypatch)
+    # Model b's index lists the clips in another order, so it would need a second build.
+    state = _two_model_state(tmp_path, monkeypatch, ["abc", "cba"])
+    lib = Library("lib", [str(tmp_path)])
+    state.libraries["lib"] = lib
+    t = threading.Thread(target=state._index, args=(lib,))
+    t.start()
+    try:
+        assert started.wait(10)
+        assert state.index_lock.acquire(timeout=2)  # another library can index during the precompute
+        state.index_lock.release()
+        state.delete_library("lib")  # deleted mid-precompute: the second build is skipped
+    finally:
+        release.set()
+        t.join(10)
+    assert not t.is_alive() and len(built) == 1
+
+
+def test_precompute_stops_when_the_library_is_reindexed(tmp_path, monkeypatch):
+    started, release, built = _blocking_builds(monkeypatch)
+    state = _two_model_state(tmp_path, monkeypatch, ["abc", "cba"])
+    lib = Library("lib", [str(tmp_path)])
+    state.libraries["lib"] = lib
+    t = threading.Thread(target=state._index, args=(lib,))
+    t.start()
+    try:
+        assert started.wait(10)
+        stale = lib.indexes
+        lib.indexes = dict(stale)  # a newer index of the same library was swapped in
+    finally:
+        release.set()
+        t.join(10)
+    assert len(built) == 1 and stale["metadata"].clap is None
+
+
+def test_failed_or_superseded_index_skips_the_precompute(tmp_path, monkeypatch):
+    built = _count_builds(monkeypatch)
+    state = _two_model_state(tmp_path, monkeypatch, [])
+    lib = Library("lib", [str(tmp_path)])
+    state.libraries["lib"] = lib
+    state._index(lib)  # index_library raises (StopIteration): reported, no precompute
+    assert lib.state == "error" and built == []
+
+
+def test_text_scores_stay_aligned_with_clip_order_after_a_reindex(tmp_path, monkeypatch):
+    # End to end with the real clap_matrix and text_scores: each clip's CLAP vector depends on its id, so
+    # a matrix (or a score cache) left over from the previous clip order would put scores on the wrong clips.
+    vec = {"a": [1.0, 0.0], "b": [0.0, 1.0], "c": [-1.0, 0.0], "d": [0.5, 0.5]}
+    paths = {c: f"{c}.wav" for c in vec}
+    clap = types.SimpleNamespace(version="v", text_cache={}, embed_text=lambda t: np.array([[1.0, 0.0]], np.float32))
+    state = _state(tmp_path, clap=clap)
+    state.models["shared"] = (None, None, "vm")
+    monkeypatch.setattr(state, "available_models", lambda: ["shared"])
+    current = {}
+    monkeypatch.setattr(app, "embed_query", lambda *a: np.ones(len(current["ids"]), np.float32))
+    scans = iter(["abc", "cab", "dcab"])
+    monkeypatch.setattr(app, "index_library", lambda *a, **k: _index(next(scans)))
+    monkeypatch.setattr(search.warehouse, "query", lambda cfg, sql: [(c, paths[c]) for c in current["ids"]])
+    monkeypatch.setattr(text_mod, "cached_audio_embeddings",
+                        lambda cfg, part, ids, p, clap: np.array([vec[c] for c in ids], np.float32))
+    monkeypatch.setattr(app, "_clap_matrix", search.clap_matrix)
+    monkeypatch.setattr(app, "text_scores", search.text_scores)
+    old = {}
+    for ids in ("abc", "cab", "dcab"):
+        current["ids"] = ids
+        lib = state.libraries["lib"] = Library("lib", [str(tmp_path)], indexes=dict(old))  # as add_library
+        state._index(lib)
+        idx, old = lib.indexes["shared"], lib.indexes
+        assert idx.clap is not None and idx.clip_ids == list(ids)
+        out = state.search("lib", "shared", ids.encode(), "metal", len(ids))
+        for h in out["results"]:
+            assert h["text_score"] == vec[idx.clip_ids[h["id"]]][0], ids
