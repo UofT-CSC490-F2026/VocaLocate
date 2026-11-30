@@ -8,7 +8,7 @@ results/latency/query_encoder/app_export_gate.json; the variant study: demo/resu
 query_encoder). Dynamic int8 quantisation was rejected: torch's changed the top-10 of 44% of queries
 (its Linear layers are MobileNet's squeeze-excitation gates, which are on the embedding path).
 
-The tower is exported once per model version and cached next to the lake (<cache>/<version>.onnx), so
+The tower is exported once per model (version and weights) and cached next to the lake (<cache>/<hash>.onnx), so
 an app restart only builds the ORT session (~0.2 s). Everything here is optional: without
 onnxruntime, on a GPU, or if the export fails for any reason, the app keeps the PyTorch tower.
 Library (SFX) embedding stays in PyTorch: it is batched, off the query path and runs at index time.
@@ -80,12 +80,26 @@ def export_imitation(model, n_mels: int, frames: int, path: Path) -> Path:
     tower = model.imitation.eval()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
-    with _export_guard(), torch.no_grad():
-        torch.onnx.export(tower, (torch.zeros(1, n_mels, frames),), str(tmp), input_names=["mel"],
-                          output_names=["embedding"], dynamic_axes={"mel": {0: "batch"}, "embedding": {0: "batch"}},
-                          opset_version=17, dynamo=False)
-    os.replace(tmp, path)
+    try:
+        with _export_guard(), torch.no_grad():
+            torch.onnx.export(tower, (torch.zeros(1, n_mels, frames),), str(tmp), input_names=["mel"],
+                              output_names=["embedding"], dynamic_axes={"mel": {0: "batch"}, "embedding": {0: "batch"}},
+                              opset_version=17, dynamo=False)
+        os.replace(tmp, path)
+    except BaseException:  # a failed export must not leave a half-written file in the cache folder
+        tmp.unlink(missing_ok=True)
+        raise
     return path
+
+
+def weights_digest(module) -> str:
+    """SHA-256 of a module's parameters and buffers. `model_version` names a training recipe, not its
+    weights, so a retrained checkpoint imported under the same version must not reuse the old export."""
+    h = hashlib.sha256()
+    for key, value in module.state_dict().items():
+        h.update(key.encode())
+        h.update(value.detach().cpu().contiguous().numpy().tobytes())
+    return h.hexdigest()
 
 
 def query_encoder(model, tcfg, version: str, cache: Path, check: bool = True):
@@ -103,7 +117,8 @@ def query_encoder(model, tcfg, version: str, cache: Path, check: bool = True):
     if next(model.parameters()).device.type != "cpu" or model.hparams.get("encoder") != "mobilenetv3":
         return None
     n_mels = model.hparams["n_mels"]
-    name = hashlib.sha256(f"{version}|{torch.__version__}|{n_mels}x{tcfg.frames}".encode()).hexdigest()[:16]
+    key = f"{version}|{weights_digest(model.imitation)}|{torch.__version__}|{n_mels}x{tcfg.frames}"
+    name = hashlib.sha256(key.encode()).hexdigest()[:16]
     path = Path(cache) / f"{name}.onnx"
     try:
         if not path.exists():

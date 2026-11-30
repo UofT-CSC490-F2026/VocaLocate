@@ -130,3 +130,35 @@ def test_export_writes_atomically_without_onnxruntime(tmp_path, monkeypatch):
     assert out.read_bytes() == b"onnx" and [p.name for p in out.parent.iterdir()] == ["m.onnx"]
     assert seen["shape"] == (1, 32, 48) and not seen["training"] and seen["input_names"] == ["mel"]
     assert seen["dynamic_axes"]["mel"] == {0: "batch"} and seen["dynamo"] is False
+
+
+def test_retrained_weights_under_the_same_version_are_re_exported(tmp_path, monkeypatch, fake_ort):
+    # model_version names the recipe, not the weights: a retrained checkpoint must not reuse the old export.
+    model, tcfg = _model(), TrainConfig(frames=48)
+    model.hparams["encoder"] = "mobilenetv3"
+    _FakeSession.model = model
+    exported = []
+
+    def export(m, n_mels, frames, path):
+        exported.append(path.name)
+        path.write_text("1")
+        return path
+
+    monkeypatch.setattr(ort, "export_imitation", export)
+    assert ort.query_encoder(model, tcfg, "v", tmp_path) is not None
+    assert ort.query_encoder(model, tcfg, "v", tmp_path) is not None and len(exported) == 1  # cached
+    with torch.no_grad():
+        next(model.imitation.parameters()).add_(1.0)
+    assert ort.query_encoder(model, tcfg, "v", tmp_path) is not None
+    assert len(exported) == 2 and exported[0] != exported[1]
+
+
+def test_a_failed_export_leaves_no_temp_file(tmp_path, monkeypatch):
+    def export(module, args, path, **kw):
+        open(path, "wb").write(b"half")
+        raise RuntimeError("exporter crashed")
+
+    monkeypatch.setattr(torch.onnx, "export", export)
+    with pytest.raises(RuntimeError, match="crashed"):
+        ort.export_imitation(_model(), 32, 48, tmp_path / "m.onnx")
+    assert list(tmp_path.iterdir()) == []
