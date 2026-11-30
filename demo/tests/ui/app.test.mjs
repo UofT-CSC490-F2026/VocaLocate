@@ -405,6 +405,33 @@ test("without a library a query asks the user to add one", async () => {
   app.close();
 });
 
+test("indexing failures explain the error for a waiting or newly selected query", async () => {
+  const pending = { ...READY(), libraries: [{ name: "SFX", roots: ["/sfx"], state: "scanning", models_ready: [] }] };
+  const app = await boot({ status: pending });
+  app.w.openDrawer();
+  await app.w.chooseExample(READY().examples[0]);
+  assert.match(app.$("#notice").textContent, /vocal imitation is ready/i);
+
+  // A library can fail after a query has already been queued.
+  const failed = { ...pending, libraries: [{ ...pending.libraries[0], state: "error", message: "disk unavailable" }] };
+  app.set("GET /api/status", { status: 200, body: failed });
+  await app.w.poll();
+  assert.match(app.$("#notice").textContent, /couldn't index SFX: disk unavailable/i);
+  assert.match(app.$("#r-empty").textContent, /disk unavailable/i);
+  assert.equal(app.ev("S.waiting"), false);
+  assert.equal(app.calls.filter(c => c.url === "/api/search").length, 0);
+
+  // A new query against an already-failed library must report the same failure.
+  app.w.requestSearch();
+  assert.match(app.$("#notice").textContent, /couldn't index SFX: disk unavailable/i);
+  const noMessage = { ...failed, libraries: [{ ...failed.libraries[0], message: "" }] };
+  app.set("GET /api/status", { status: 200, body: noMessage });
+  await app.w.poll();
+  app.w.requestSearch();
+  assert.match(app.$("#notice").textContent, /try rescanning/i);
+  app.close();
+});
+
 test("hint chips and typing re-rank the current query", async () => {
   const app = await boot({ routes: searchRoute });
   await app.w.chooseExample({ id: 7, name: "dog.wav" });

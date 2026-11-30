@@ -68,6 +68,19 @@ async function main() {
   assert.equal(latestSearch().library, 'Dogs'); assert.equal(searchCount(), 3);
   context.searches.at(-1).resolve(result('Dogs')); await tick();
 
+  // An old search's 503 must not replace the new library's waiting state or message.
+  context.select('A');
+  const oldFailure = context.searches.at(-1);
+  context.receive(status([lib('A'), lib('B', 'scanning'), lib('Dogs')]));
+  context.select('B');
+  const waitingNotice = context.notices.at(-1);
+  oldFailure.reject({status: 503, message: 'old library warming up'}); await tick();
+  assert.equal(s.lib, 'B'); assert.equal(s.results, null); assert.equal(s.waiting, true);
+  assert.equal(context.notices.at(-1), waitingNotice);
+  context.receive(status([lib('A'), lib('B'), lib('Dogs')]));
+  assert.equal(latestSearch().library, 'B');
+  context.searches.at(-1).resolve(result('B')); await tick();
+
   // A late response from A must not flash after choosing an unready B.
   context.select('A');
   const oldSearch = context.searches.at(-1);
