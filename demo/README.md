@@ -139,7 +139,7 @@ model present in the order `shared`, `metadata` (B), `retrieval` (A), `baseline`
 default, so a recipe folder opens on the shared model. The lake only holds the user's library
 index, so it can be a fresh folder.
 
-## Text search and the query agent
+## Text search and the LLM query-rewriting workflow
 
 You can also search the library by typing, with no imitation at all ("the whoosh when a sword
 swings past, no music"). This is the generative part of the project: a language model rewrites the
@@ -154,22 +154,27 @@ the first results**.
    file name and its two parent folders; SFX libraries are usually named descriptively. The other is
    CLAP text-to-audio, using the library's cached CLAP audio embeddings. No LLM call is made here;
    the request only starts planning the query in the background.
-2. *Refined* (sent automatically once the instant results are on screen). The query agent's plan
+2. *Refined* (sent automatically once the instant results are on screen). The LLM rewrite's plan
    adds 2-4 CLAP-style captions, each its own ranking. Its file-name keywords, with synonyms and
    onomatopoeia, are added to the BM25 query. Its negative terms enter as down-weighted lists
    (weight -0.5). Everything is fused with RRF, and the UI swaps the refined results in place. It
    also shows the plan ("Searched for: ..."), which the user can edit and re-run.
 
-**The query agent** (`query_agent.py`) asks the model for a JSON plan
-`{captions, keywords, negative, hint}` and constrains the output in one of three ways, depending on
-the backend:
-* JSON-schema `response_format` for OpenAI-compatible servers.
-* A forced tool call for Claude.
-* For the local model, the schema in the prompt plus one worked example, with the reply prefilled
-  with `{`.
+**The query-rewriting workflow** (`query_agent.py`; the code calls it the "query agent") asks the model for a JSON plan
+`{captions, keywords, negative, hint}`. How the output is shaped depends on the backend:
+* `anthropic`: Claude structured outputs (`output_config.format` with the plan's JSON schema), so the
+  reply is schema-constrained. No forced tool call and no `temperature`: current Claude models reject
+  forced `tool_choice` or non-default sampling parameters.
+* `openai`: the JSON schema as `response_format` (`json_schema`, strict). The output is
+  schema-constrained only if the server honours that field (llama.cpp, vLLM and Ollama do).
+* `local`: **prompting only, not constrained decoding.** The model gets the schema in the system
+  prompt plus one worked example, and its reply is prefilled with `{`. Nothing stops it from writing
+  an invalid plan (the 0.5B model does, for 87 of 1,000 CAPTDURE captions even after the retry).
 
-Every reply is validated against the schema and retried once with the error, and the plan is cached
-per query (LRU). Any error, or the hard timeout (`VOCALOCATE_LLM_TIMEOUT`, default 8 s), falls back to
+So only the API backends get true schema-constrained output. Every reply, from every backend, is
+validated against the schema afterwards. A reply that is not a valid plan is retried once, with
+the validation error (transport errors are not retried). The plan is cached per query (LRU). Any
+error, or the hard timeout (`VOCALOCATE_LLM_TIMEOUT`, default 8 s), falls back to
 a deterministic **rules** plan: stopwords stripped, negations ("no music") turned into negative
 terms, and a small sound-synonym lexicon. A call that times out still finishes in the background
 and fills the cache.
@@ -179,27 +184,41 @@ Backends are chosen by environment variables only; no host or key lives in the r
 | `VOCALOCATE_LLM_BACKEND` | what it uses | settings |
 |---|---|---|
 | `openai` (default if `VOCALOCATE_LLM_URL` is set) | any OpenAI-compatible `/v1/chat/completions`: Ollama, vLLM, LM Studio, llama.cpp | `VOCALOCATE_LLM_URL` (base URL ending in `/v1`), `VOCALOCATE_LLM_MODEL`, `VOCALOCATE_LLM_KEY` |
-| `anthropic` (default if `ANTHROPIC_API_KEY` is set) | Claude Messages API | `VOCALOCATE_ANTHROPIC_MODEL` (default `claude-haiku-5-5`) |
+| `anthropic` (only when set explicitly) | Claude Messages API | `ANTHROPIC_API_KEY`, `VOCALOCATE_ANTHROPIC_MODEL` (default `claude-haiku-5-5`) |
 | `local` | a Hugging Face instruct model run with transformers, loaded on first use | `VOCALOCATE_LOCAL_LLM` (default `Qwen/Qwen2.5-0.5B-Instruct`), `VOCALOCATE_LLM_DEVICE` (`cpu` default, `cuda`, `auto`) |
 | `rules` (default otherwise) | no model | none |
 
-Voice search uses the agent too. When the hint typed next to an imitation is a sentence (more than
-three words), `/api/search` with `hint_agent: true` replaces it with the plan's short `hint`. That is
+**Privacy.** The product promise is that audio and libraries never leave the device, and the rewrite
+keeps it. The only thing sent to a model is the text the user typed into the search box (or a
+sentence-long voice-search hint), with a fixed system prompt and one worked example; on a retry, also
+the validation error about the model's own reply. File names, folder names, paths and audio are never
+sent: the plan is made from the typed text alone, and retrieval over the library runs afterwards, on
+this machine. A test plants a marker in the library's file and folder names and checks every request
+body (`test_only_the_typed_text_ever_reaches_a_remote_llm`). Nothing is sent anywhere unless a backend
+is configured. `rules` and `local` never use the network to plan, although `local` downloads its model
+weights from Hugging Face on first use. `openai` sends the typed text to the URL you give it, which
+can be a server on your own machine. `anthropic` sends it to the Claude API and is never switched on
+just because an `ANTHROPIC_API_KEY` happens to be set.
+
+Voice search uses the rewrite too. When the hint typed next to an imitation is a sentence (more than
+three words, including a stopword or a negation), `/api/search` with `hint_agent: true` replaces it with the plan's short `hint`. That is
 a cached LLM plan if one exists, else the rules rewrite, so the voice search never waits for a model
 either.
 
-*Agent or workflow?* Strictly, this is an LLM **workflow** rather than an autonomous agent. It makes
-one structured call per query: it does not choose tools, loop or observe results. The retrieval steps
-around it are fixed code. We keep the name "query agent" because that is the course feedback's word.
-Making it a true agent (letting the model see the first results and re-plan) is the obvious next
+*Workflow, not agent.* This is an LLM query-rewriting **workflow**, not an autonomous agent (the
+distinction from the course's Week 4). It makes one structured call per query: the model does not
+choose tools, loop or observe results, and the retrieval steps around it are fixed code. Only the
+identifiers keep the course feedback's word "agent" (`query_agent.py`, `QueryAgent`, the `agent` JSON
+field). Making it a true agent (letting the model see the first results and re-plan) is the obvious next
 step. It would cost one more LLM round trip, which the latency numbers below show is only
 affordable on a GPU.
 
 ### Does the LLM help? (human-written queries; `demo/results/text_agent/`)
 
-`python scripts/eval_text_agent.py plans|eval|latency` reproduces everything. Every query is written by
-a person: the 50 ESC-50 class labels, and the CAPTDURE crowd captions. The LLMs only rewrite the
-queries. Planners:
+`python scripts/eval_text_agent.py plans|eval|latency` reproduces everything (the exact commands are in
+the script's docstring). Every query is written by a person: the 50 ESC-50 class labels, and the
+CAPTDURE crowd captions (written in Japanese; we use the English translations that ship with the
+dataset). The LLMs only rewrite the queries. Planners:
 * `rules`
 * Qwen2.5-Instruct 0.5B, 1.5B and 3B.
 
@@ -222,7 +241,7 @@ bootstrap over queries, and differences are paired against the raw query.
 | raw caption -> CLAP (= `benchmark-text`) | 0.053 | 0.110 | 0.190 | 0.448 | - |
 | file-name BM25 only | 0.023 | 0.041 | 0.123 | 0.324 | -0.030 [-0.040, -0.020] |
 | stage 1: CLAP + BM25, RRF | 0.057 | 0.117 | 0.208 | 0.502 | +0.004 [-0.002, +0.010] |
-| refined, rules plan | **0.062** | **0.128** | 0.210 | **0.514** | +0.009 [-0.000, +0.018] |
+| refined, rules plan | **0.062** | **0.128** | **0.211** | **0.515** | +0.009 [-0.000, +0.018] |
 | refined, Qwen 0.5B plan | 0.055 | 0.119 | 0.196 | 0.476 | +0.002 [-0.007, +0.011] |
 | refined, Qwen 1.5B plan | 0.053 | 0.125 | 0.205 | 0.496 | +0.000 [-0.007, +0.008] |
 | refined, Qwen 3B plan | 0.055 | 0.114 | 0.198 | 0.494 | +0.002 [-0.007, +0.011] |
@@ -237,7 +256,7 @@ Two caveats on these numbers:
 * **ESC-50 may be partly in CLAP's training data.** ESC-50 clips come from Freesound, which is in
   LAION-Audio-630K (see `text.py`). The absolute ESC-50 numbers may therefore be optimistic. The
   paired comparisons between query rewrites over the same clips still hold.
-* **The rules lexicon contains some CAPTDURE class words** (keyboard, clock, door, knock). The
+* **The rules lexicon contains some CAPTDURE class words** (clock, door, keyboard, knock, tap, water). The
   refined rules row is therefore partly a fit of the lexicon to this benchmark, so the hybrid claim
   below rests on stage 1, which uses no lexicon.
 
@@ -249,7 +268,7 @@ What this says, honestly:
   much as all the captions together (an ablation in `results.md`) halves the loss for 0.5B and 3B
   (-0.098 -> -0.044, -0.080 -> -0.040 mAP) but barely changes it for 1.5B (-0.043 -> -0.039).
 * **Model size does not rescue it.** 1.5B is the least harmful on ESC-50 and 3B is not better than
-  1.5B. On CAPTDURE no planner differs from the raw query by more than the CI. The 0.5B model also
+  1.5B. On CAPTDURE no LLM planner differs from the raw query by more than the CI. The 0.5B model also
   produced 87 plans out of 1,000 that were still invalid after one retry. They fell back to rules,
   which is the fallback working as designed.
 * **What helps is the hybrid**, i.e. file names fused with CLAP by RRF. Stage 1, which uses no
@@ -263,7 +282,7 @@ What this says, honestly:
   RRF stays in the app because it also has to fuse BM25, whose scores are on an unrelated scale and
   undefined for non-matching files. A better design suggested by this ablation: z-fuse the CLAP
   lists into one list first, then RRF that list with BM25.
-* Neither benchmark has what the agent is for: vague or compositional requests ("the whoosh when a
+* Neither benchmark has what the rewrite is for: vague or compositional requests ("the whoosh when a
   sword swings past, no music") over files named in a different vocabulary. A human-written benchmark
   of such requests over a descriptively named library would be the right test; we have none, and
   we did not let an LLM write one.
