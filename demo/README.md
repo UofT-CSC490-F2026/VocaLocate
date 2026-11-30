@@ -290,31 +290,37 @@ What this says, honestly:
 ### Latency (`demo/results/text_agent/latency.md`)
 
 The figures below are for 60 queries run one at a time on a laptop (20-thread CPU, RTX 3070 Ti
-Laptop 8 GB, fp16 on the GPU), with a library of 1,044 clips.
+Laptop 8 GB, fp16 on the GPU), with a library of 1,044 clips. **Latency on this laptop is not stable
+from run to run.** We measured three times: once before the final review fixes, then twice on the
+final code (they do not change the planners, and add well under 1 ms to the retrieval stages). Each
+cell gives the range over the three runs, as low-high. Identical code differed by up to 3x between
+runs, with GPU and CPU rows moving independently (thermal and background load on a laptop, on mains
+power). `latency.md` and `latency.json` hold the latest run, and `latency_run1.md` holds the other
+run on the final code; the first run is in git history.
 
 | stage or planner | p50 | p95 |
 |---|---|---|
-| stage 1, instant (CLAP text encoder on CPU + BM25 + RRF) | **29 ms** | **39 ms** |
-| refine retrieval once a plan exists (captions embedded + RRF) | 30 ms | 42 ms |
+| stage 1, instant (CLAP text encoder on CPU + BM25 + RRF) | **23-56 ms** | **33-78 ms** |
+| refine retrieval once a plan exists (captions embedded + RRF) | 24-62 ms | 37-80 ms |
 | plan: rules | < 0.1 ms | < 0.1 ms |
-| plan: Qwen2.5 0.5B, GPU | 2.1 s | 3.1 s |
-| plan: Qwen2.5 1.5B, GPU | 2.4 s | 3.7 s |
-| plan: Qwen2.5 3B, GPU | 4.6 s | 5.7 s |
-| plan: Qwen2.5 0.5B, CPU (the reproducible default for `local`) | 6.3 s | 9.1 s |
-| plan: Qwen2.5 1.5B, CPU | 13.9 s | 19.4 s |
+| plan: Qwen2.5 0.5B, GPU | 2.1-5.8 s | 3.1-10.4 s |
+| plan: Qwen2.5 1.5B, GPU | 2.4-6.1 s | 3.7-9.2 s |
+| plan: Qwen2.5 3B, GPU | 3.5-10.4 s | 5.7-12.2 s |
+| plan: Qwen2.5 0.5B, CPU (the reproducible default for `local`) | 3.4-7.2 s | 5.0-10.5 s |
+| plan: Qwen2.5 1.5B, CPU | 8.3-15.2 s | 11.4-19.4 s |
 
-Stage 1 meets the < 50 ms target, so typing feels like a search bar. The LLM costs seconds on this
-hardware, and that is exactly why it never blocks the first results.
+Stage 1 stayed under the 50 ms target in two of the three runs (p50 29 ms and 23 ms) and missed it
+in the slowest (56 ms). Even then it stayed far below the LLM, which costs seconds on this hardware
+in every run. That gap is exactly why the LLM never blocks the first results.
 
-With the default 8 s timeout, the CPU 0.5B model's slowest plans and its first plan fall back to the
-rules plan. The first plan also includes the model load. A call that falls back still finishes in
-the background and is cached. The CPU 1.5B model almost always falls back, so raise
-`VOCALOCATE_LLM_TIMEOUT` if you use it.
+With the default 8 s timeout, some CPU 0.5B plans fall back to the rules plan (the slowest ones, and
+the first, which includes the model load). The CPU 1.5B model falls back for most queries (p50 above
+8 s in every run), so raise `VOCALOCATE_LLM_TIMEOUT` if you use it. A call that falls back still
+finishes in the background and is cached.
 
-The CPU rows were measured while a GPU planning job used one more CPU core, so they may be slightly
-pessimistic. A local server with a GPU (llama.cpp, vLLM) or a hosted model via the `openai` or
-`anthropic` backends is the practical way to get sub-second plans. We could not reach either during
-the evaluation, so those adapters are tested only against fake servers.
+A local server with a GPU (llama.cpp, vLLM) or a hosted model via the `openai` or `anthropic`
+backends is the practical way to get sub-second plans. We could not reach either during the
+evaluation, so those adapters are tested only against fake servers.
 
 ## Real data: Vocal Imitation Set, QVIM DEV and CAPTDURE
 
