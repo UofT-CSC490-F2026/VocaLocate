@@ -12,8 +12,8 @@ with intervals, and the check against the original runs.
 Yes, all of them, within ±0.002 MRR (the bar set for this check). Re-scoring the 48 checkpoints on an
 RTX 3070 Ti (the originals were scored on Modal L40S) moves the 3-seed means by at most 0.0006 MRR
 and single seeds by at most 0.0017 (`reproduction.csv`, against the full-precision originals);
-the leftover differences are GPU floating-point differences in the encoder, which flip a few
-near-tied ranks. Headline numbers:
+the cause of the leftover differences (most likely a different GPU) was not investigated, since
+all are inside ±0.002. Headline numbers:
 
 | number (demo/README.md) | original | re-scored |
 | --- | ---: | ---: |
@@ -31,8 +31,8 @@ boundary, not a discrepancy.
 
 ## Which differences are significant (95% paired bootstrap over queries)
 
-- **Shared encoder vs two towers (`shared` − `greif`): significant** on both sets and both
-  selections: EVAL MRR +0.022 [+0.009, +0.035], DEV +0.022 [+0.008, +0.036] (val-selected). Resampling
+- **Shared encoder vs two towers (`shared` − `greif`): significant under the query-level
+  bootstrap** on both sets and both selections, but not under target-level resampling: EVAL MRR +0.022 [+0.009, +0.035], DEV +0.022 [+0.008, +0.036] (val-selected). Resampling
   whole target sounds instead widens these to just include 0 (EVAL [−0.002, +0.046]).
 - **`shared` vs the winners' released ONNX: not significant** (EVAL +0.006 [−0.009, +0.021]; the
   app's seed-492 checkpoint +0.013 [−0.003, +0.029]; DEV +0.005 [−0.010, +0.019]). A tie, as the
@@ -41,8 +41,10 @@ boundary, not a discrepancy.
 - **Mining variants vs `shared`: none significant** on EVAL or DEV MRR under either selection.
   Closest: B `metadata` +0.006 [−0.001, +0.012] on EVAL, C `excluded_same` −0.005 [−0.011, +0.000]
   on DEV.
-- **Augmentation (`excluded_same` − `excluded_same_noaug`):** significant on DEV MRR
-  (+0.011 [+0.001, +0.021]) and on R@5 on both sets, not on EVAL MRR (+0.008 [−0.002, +0.018]).
+- **Augmentation (`excluded_same` − `excluded_same_noaug`):** marginally significant on DEV MRR
+  (+0.011 [+0.001, +0.021]) and significant on R@5 on both sets with val selection (EVAL
+  +0.015 [+0.002, +0.029]; not with DEV selection), not on EVAL MRR (+0.008 [−0.002, +0.018]); none of
+  it survives target-level resampling.
 
 ## Files
 
@@ -93,7 +95,7 @@ for bench in qvim_dev qvim_eval; do
       --ranks-out results/qvim/ranks/ranks_${bench}_onnx.csv
 done
 
-# 3. tables, intervals and the reproduction check (offline, ~20 s)
+# 3. tables, intervals and the reproduction check (offline, CPU only, a few minutes)
 vocalocate-demo significance-report results/qvim/ranks --out results/qvim \
     --original results/qvim/original/recipe_metrics.csv
 
@@ -104,8 +106,8 @@ vocalocate-demo compare results/qvim/ranks/ranks_qvim_eval_val.csv results/qvim/
 
 `--out-dir` keeps the ONNX JSON report (which records the model's local path) out of the repo; the
 rank file holds everything the tables use. The original `summary.md` was made with
-`vocalocate-demo summarize` over the three `recipe-<seed>/results.json` files, and `per_seed.md`
-from the same files.
+`vocalocate-demo summarize` over the three `recipe-<seed>/results.json` files; how `per_seed.md`
+was generated is not recorded (its values match `recipe_metrics.csv` rounded to 3 decimals).
 
 ## Method
 

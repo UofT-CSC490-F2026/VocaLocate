@@ -332,7 +332,7 @@ as above.
 **Training data.**
 - [VimSketch](https://doi.org/10.5281/zenodo.2596911), the data the challenge baseline and the
   winners trained on. It holds 542 sounds and 12,453 imitations, 13–37 per sound (counted in the
-  release's `references/` and `vocal_imitations/` folders; the A1 and A2 write-ups' 12,543 was a typo).
+  release's `references/` and `vocal_imitations/` folders; the A1 and A2 write-ups quote 12,543).
 - [VocalSketch 1.1.2](https://doi.org/10.5281/zenodo.1251982)'s 9,553 excluded takes, as
   `unpaired_imitation` clips. Each one is linked to the sound it imitates.
 - One reference was rejected as too short (a clock tick), so its 17 imitations have no pair.
@@ -437,11 +437,12 @@ reference points; compare a run only to one pair at a time.
     EVAL MRR by more than the interval allows. See [`results/qvim/`](results/qvim/README.md).
   - This repeats the Vocal Imitation Set result, now on the winners' own data.
 - **Augmentation still matters more than any negative source.** Removing it from C costs 0.010 on
-  DEV and 0.007 on EVAL. With paired intervals this is significant on DEV (+0.011 [+0.001, +0.021])
-  and on EVAL R@5 (+0.015 [+0.002, +0.029]), but not on EVAL MRR (+0.008 [−0.002, +0.018]).
-- **Shared vs two towers is the one clearly significant gain:** +0.022 EVAL MRR [+0.009, +0.035],
-  +0.022 DEV [+0.008, +0.036] (paired bootstrap over queries; resampling whole target sounds
-  instead widens both to include 0).
+  DEV and 0.007 on EVAL. With paired query-level intervals this is marginally significant on DEV
+  MRR (+0.011 [+0.001, +0.021]) and significant on R@5 (val-selected), but not on EVAL MRR
+  (+0.008 [−0.002, +0.018]); resampling whole target sounds, none of it is.
+- **Shared vs two towers is the only gain significant under the query-level bootstrap:** +0.022
+  EVAL MRR [+0.009, +0.035], +0.022 DEV [+0.008, +0.036]. Resampling whole target sounds instead
+  (about 10 imitations per sound) widens both to just include 0.
 - **Choosing the epoch on DEV mostly inflates DEV only.** It raises DEV by 0.002–0.007 in every
   run, but leaves EVAL the same or lower in every run except `greif` (+0.006). So DEV numbers
   chosen this way, including the challenge's, overstate performance on unseen data.
