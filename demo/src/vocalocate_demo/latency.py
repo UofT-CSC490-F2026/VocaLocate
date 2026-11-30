@@ -12,7 +12,10 @@ app through the scenarios a user hits and summarises them as p50/p95/p99/mean:
   whole library,
 * new hint: the typing path, same recording and a different hint string each time,
 * repeated hint: the same recording and hint again (every cache hits),
-* HTTP: warm voice and repeated hint through the real handler (JSON + base64 + loopback socket).
+* HTTP: warm voice and repeated hint through the real handler (JSON + base64 + loopback socket),
+* load: N concurrent HTTP clients (default 1, 4, 8) sending warm voice searches back to back, for
+  throughput (QPS) and how the latency percentiles degrade under load. Every request is a recording
+  no search has seen (one sample nudged), so it pays the full decode/clean/log-mel/encode path.
 
 Library sizes beyond the real library are synthetic: the real library's SFX vectors (and CLAP audio
 vectors) are tiled, jittered by small Gaussian noise and re-normalised, so they are distinct (no
@@ -25,6 +28,7 @@ Everything is written to a scratch lake, never to the lake the models came from.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
 import os
@@ -135,6 +139,57 @@ def synthetic_library(state, base: str, model_name: str, n: int, rng: np.random.
     return name
 
 
+def _variant(audio: bytes, i: int) -> bytes:
+    """The recording with its first sample nudged by 1e-4*(i+1): a new query-cache key, the same sound."""
+    import soundfile as sf
+
+    x, sr = sf.read(io.BytesIO(audio), dtype="float32", always_2d=True)
+    x[0, 0] += 1e-4 * (i + 1)
+    buf = io.BytesIO()
+    sf.write(buf, x, sr, format="WAV", subtype="FLOAT")
+    return buf.getvalue()
+
+
+def load_test(base: str, library: str, model: str, audio: list[bytes], levels: tuple[int, ...], requests: int,
+              k: int = 10) -> dict:
+    """For each concurrency level, `requests` warm voice searches from that many client threads at once.
+
+    Bodies are built before the clock starts. QPS is requests / wall time; the percentiles are per-request
+    client-side round trips. The server is a ThreadingHTTPServer, so concurrent searches share the CPU
+    (and the encoder's thread pool) rather than queueing.
+    """
+    out = {}
+    for c in levels:
+        bodies = [json.dumps({"library": library, "model": model, "k": k, "audio": base64.b64encode(
+            _variant(audio[i % len(audio)], 1000 * c + i)).decode()}).encode() for i in range(requests)]
+        todo, lat, guard = iter(bodies), [], threading.Lock()
+
+        def client():
+            while True:
+                with guard:
+                    body = next(todo, None)
+                if body is None:
+                    return
+                req = urllib.request.Request(base + "/api/search", data=body,
+                                             headers={"Content-Type": "application/json"})
+                t0 = time.perf_counter()
+                with urllib.request.urlopen(req, timeout=600) as r:
+                    r.read()
+                ms = 1000 * (time.perf_counter() - t0)
+                with guard:
+                    lat.append(ms)
+
+        threads = [threading.Thread(target=client) for _ in range(c)]
+        t0 = time.perf_counter()
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        wall = time.perf_counter() - t0
+        out[str(c)] = {"concurrency": c, "requests": requests, "qps": requests / wall, **summarize(lat)}
+    return out
+
+
 def _http_search(base: str, body: dict) -> tuple[float, dict]:
     req = urllib.request.Request(base + "/api/search", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
@@ -146,6 +201,7 @@ def _http_search(base: str, body: dict) -> tuple[float, dict]:
 
 def run_latency(cfg: PipelineConfig, roots: list[Path], queries: list[Path], model_path: Path, *,
                 sizes: tuple[int, ...] = (1_000, 10_000, 100_000), repeats: int = 30, size_repeats: int = 10, k: int = 10,
+                concurrency: tuple[int, ...] = (1, 4, 8), load_requests: int = 48,
                 clap_factory=None, device: str = "cpu", hints: tuple[str, ...] = DEFAULT_HINTS, http: bool = True,
                 seed: int = 0) -> dict:
     """Index `roots` into cfg's (scratch) lake with the checkpoint at `model_path`, then time every scenario.
@@ -176,6 +232,7 @@ def run_latency(cfg: PipelineConfig, roots: list[Path], queries: list[Path], mod
     state.model(name)
     meta["model_load_ms"] = 1000 * (time.perf_counter() - t0)
     rec = _Recorder()
+    load: dict = {}
 
     lib = Library(name="real", roots=[str(Path(r).resolve()) for r in roots])
     state.libraries[lib.name] = lib
@@ -228,6 +285,7 @@ def run_latency(cfg: PipelineConfig, roots: list[Path], queries: list[Path], mod
                     ms, out = _http_search(base, {"library": "real", "model": name, "audio": b64, "k": k,
                                                   "text": hints[0]})
                     rec.add("HTTP repeated hint", n_real, {**out["timings"], "http_round_trip": ms})
+            load = load_test(base, "real", name, audio, concurrency, load_requests, k)
         finally:
             server.shutdown()
             server.server_close()
@@ -254,9 +312,10 @@ def run_latency(cfg: PipelineConfig, roots: list[Path], queries: list[Path], mod
         "git": _git_sha(), "device": device, "torch_threads": torch.get_num_threads(), "cpu_count": os.cpu_count(),
         "platform": platform.platform(), "processor": platform.processor(), "torch": torch.__version__,
         "model": str(model_path), "model_version": state.model(name)[2], "library_clips": n_real,
-        "queries": len(audio), "repeats": repeats, "size_repeats": size_repeats, "k": k, "clap": getattr(state.clap, "version", None),
+        "queries": len(audio), "repeats": repeats, "size_repeats": size_repeats,
+        "load_requests": load_requests, "k": k, "clap": getattr(state.clap, "version", None),
     })
-    return {"meta": meta, "scenarios": rec.summary()}
+    return {"meta": meta, "scenarios": rec.summary(), **({"load": load} if http else {})}
 
 
 def to_markdown(res: dict) -> str:
@@ -277,6 +336,13 @@ def to_markdown(res: dict) -> str:
     for name, s in sc.items():
         cells = [f"{s['stages'][k]['p50']:.2f}" if k in s["stages"] else "" for k in stages]
         lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    if res.get("load"):
+        lines += ["", "Load: concurrent HTTP clients sending warm voice searches (a new recording each), "
+                  "client-side round trip:", "", "| clients | requests | QPS | p50 ms | p95 ms | p99 ms | mean ms |",
+                  "|---|---|---|---|---|---|---|"]
+        for r in res["load"].values():
+            lines.append(f"| {r['concurrency']} | {r['requests']} | {r['qps']:.1f} | {r['p50']:.1f} | {r['p95']:.1f} | "
+                         f"{r['p99']:.1f} | {r['mean']:.1f} |")
     keys = ("engine_import_ms", "model_load_ms", "index_sec", "clap_load_ms", "clap_precompute_ms")
     lines += ["", "One-off costs: " + ", ".join(f"{k} {meta[k]:.1f}" for k in keys if k in meta) + "."]
     for n, b in meta.get("synthetic", {}).items():

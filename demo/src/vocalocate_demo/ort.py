@@ -77,15 +77,16 @@ def export_imitation(model, n_mels: int, frames: int, path: Path) -> Path:
 def query_encoder(model, tcfg, version: str, cache: Path, check: bool = True):
     """An OrtQueryEncoder for `model`'s imitation tower, or None to keep PyTorch.
 
-    None when onnxruntime is missing, the model is not on the CPU, VOCALOCATE_ORT=0, or the export or
-    the agreement check fails (logged). The check embeds one random log-mel with both and requires
+    None when onnxruntime is missing, the model is not on the CPU or not the MobileNetV3 encoder (the one
+    measured; the demo CNN's input-dependent pooling does not export), VOCALOCATE_ORT=0, or the export
+    or the agreement check fails (logged). The check embeds one random log-mel with both and requires
     cosine > 0.9999, so a bad export can never change rankings silently.
     """
     import torch
 
     if os.environ.get("VOCALOCATE_ORT", "1") == "0" or importlib.util.find_spec("onnxruntime") is None:
         return None
-    if next(model.parameters()).device.type != "cpu":
+    if next(model.parameters()).device.type != "cpu" or model.hparams.get("encoder") != "mobilenetv3":
         return None
     n_mels = model.hparams["n_mels"]
     name = hashlib.sha256(f"{version}|{torch.__version__}|{n_mels}x{tcfg.frames}".encode()).hexdigest()[:16]

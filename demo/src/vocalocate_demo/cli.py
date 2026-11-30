@@ -192,7 +192,9 @@ def _parser() -> argparse.ArgumentParser:
     la.add_argument("-k", type=int, default=10)
     la.add_argument("--device", default="cpu", help="cpu (the desktop default) or cuda")
     la.add_argument("--text", action="store_true", help="also time CLAP text hints")
-    la.add_argument("--no-http", action="store_true", help="skip the HTTP round-trip scenarios")
+    la.add_argument("--no-http", action="store_true", help="skip the HTTP round-trip and load scenarios")
+    la.add_argument("--concurrency", default="1,4,8", help="concurrent HTTP clients for the load test (comma-separated)")
+    la.add_argument("--load-requests", type=int, default=48, help="warm voice searches per concurrency level")
     la.add_argument("--out", type=Path, help="write latency.json and latency.md here")
     _clap_args(la)
 
@@ -366,6 +368,8 @@ def main(argv: list[str] | None = None) -> int:
         queries = found[:: max(1, len(found) // max(args.n_queries, 1))][: args.n_queries]  # spread over the folders
         res = run_latency(cfg, args.library, queries, args.model, sizes=tuple(int(n) for n in args.sizes.split(",") if n),
                           repeats=args.repeats, size_repeats=args.size_repeats, k=args.k, device=args.device,
+                          concurrency=tuple(int(n) for n in args.concurrency.split(",") if n),
+                          load_requests=args.load_requests,
                           clap_factory=(lambda: _clap(args)) if args.text else None, http=not args.no_http)
         if args.out:
             write_results(res, args.out)

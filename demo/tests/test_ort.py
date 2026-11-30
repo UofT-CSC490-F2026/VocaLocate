@@ -62,6 +62,8 @@ def fake_ort(monkeypatch):
 
 def test_fallbacks_keep_torch(tmp_path, monkeypatch, fake_ort):
     model, tcfg = _model(), TrainConfig(frames=48)
+    assert ort.query_encoder(model, tcfg, "cnn", tmp_path) is None  # only the MobileNetV3 encoder is exported
+    model.hparams["encoder"] = "mobilenetv3"
     _FakeSession.model = model
 
     def export(m, n_mels, frames, path):
@@ -108,7 +110,9 @@ def test_export_guard(monkeypatch):
 
 
 @pytest.mark.skipif(not HAS_ORT, reason="onnxruntime not installed")
-def test_an_unexportable_model_falls_back_to_torch(tmp_path, caplog):
+def test_an_unexportable_model_falls_back_to_torch(tmp_path, caplog, monkeypatch):
     # The small CNN pools to a size that depends on the input, which the TorchScript exporter rejects.
-    assert ort.query_encoder(_model("cnn"), TrainConfig(frames=48), "cnn", tmp_path) is None
+    model = _model("cnn")
+    model.hparams["encoder"] = "mobilenetv3"
+    assert ort.query_encoder(model, TrainConfig(frames=48), "cnn", tmp_path) is None
     assert "using PyTorch" in caplog.text and not list(tmp_path.glob("*"))

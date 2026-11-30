@@ -1,5 +1,6 @@
 """`vocalocate-demo latency`: the benchmark drives the real AppState/HTTP path on a tiny library, offline."""
 
+import io
 import json
 from pathlib import Path
 
@@ -58,7 +59,8 @@ def test_run_latency_with_text_and_http(tmp_path):
     cfg = PipelineConfig(lake_root=tmp_path / "lake", workers=1)
     res = latency.run_latency(cfg, [_sounds(tmp_path / "sfx", 6)], sorted(_sounds(tmp_path / "q", 2, 300).glob("*.wav")),
                               _model(tmp_path / "m"), sizes=(4, 9), repeats=2, size_repeats=2, k=3,
-                              clap_factory=lambda: ClapScorer(backend="fake"), seed=1)
+                              clap_factory=lambda: ClapScorer(backend="fake"), seed=1,
+                              concurrency=(1, 3), load_requests=5)
     meta, sc = res["meta"], res["scenarios"]
     assert meta["library_clips"] == 6 and meta["model_version"] == "tiny-shared" and meta["device"] == "cpu"
     assert not meta["clap_cached_before_first_hint"]
@@ -68,7 +70,9 @@ def test_run_latency_with_text_and_http(tmp_path):
     assert sc["cold voice"]["stages"]["total"]["n"] == 1 and sc["warm voice"]["stages"]["total"]["n"] == 2
     assert "encode" in sc["warm voice"]["stages"] and "http_round_trip" in sc["HTTP warm voice"]["stages"]
     assert sc["voice, 9 clips"]["library_size"] == 9
+    assert set(res["load"]) == {"1", "3"} and res["load"]["3"]["n"] == 5 and res["load"]["3"]["qps"] > 0
     md = latency.to_markdown(res)
+    assert "| 3 | 5 |" in md
     assert "| cold voice | 6 | 1 |" in md and "Synthetic 9-clip library" in md
     latency.write_results(res, tmp_path / "out")
     assert json.loads((tmp_path / "out" / "latency.json").read_text())["meta"]["repeats"] == 2
@@ -80,7 +84,8 @@ def test_run_latency_voice_only(tmp_path, monkeypatch):
     cfg = PipelineConfig(lake_root=tmp_path / "lake", workers=1)
     res = latency.run_latency(cfg, [_sounds(tmp_path / "sfx", 4)], [next(_sounds(tmp_path / "q", 1).glob("*.wav"))],
                               _model(tmp_path / "m"), sizes=(5,), repeats=1, size_repeats=1, http=False)
-    assert set(res["scenarios"]) == {"cold voice", "warm voice", "voice, 5 clips"}
+    assert set(res["scenarios"]) == {"cold voice", "warm voice", "voice, 5 clips"} and "load" not in res
+    assert "Load:" not in latency.to_markdown(res)
     assert "clap_load_ms" not in res["meta"] and res["meta"]["git"] is None
 
 
@@ -111,4 +116,13 @@ def test_cli_latency(tmp_path, capsys):
     assert (out / "latency.md").exists() and (tmp_path / "w" / "lake" / "models" / "latency" / "shared.pt").exists()
     assert main(["latency", "--workdir", str(tmp_path / "w2"), "--library", str(tmp_path / "sfx"),
                  "--queries", str(tmp_path / "q"), "--model", str(tmp_path / "m" / "shared.pt"), "--sizes", "",
-                 "--repeats", "1"]) == 0
+                 "--repeats", "1", "--concurrency", "", "--load-requests", "2"]) == 0
+
+
+def test_variant_changes_the_bytes_not_the_sound(tmp_path):
+    wav = next(_sounds(tmp_path / "q", 1).glob("*.wav")).read_bytes()
+    a, b = latency._variant(wav, 0), latency._variant(wav, 1)
+    assert len({wav, a, b}) == 3
+    x, _ = sf.read(io.BytesIO(a), dtype="float32")
+    y, _ = sf.read(io.BytesIO(wav), dtype="float32")
+    assert np.abs(x - y).max() == pytest.approx(1e-4, rel=1e-3)
