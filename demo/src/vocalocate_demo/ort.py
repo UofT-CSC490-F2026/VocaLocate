@@ -1,8 +1,8 @@
 """ONNX Runtime for the query (imitation) encoder on the CPU: same embeddings, about 4x faster per query.
 
 The query path runs the imitation tower once per search on a (1, n_mels, frames) log-mel. On the
-desktop app's default CPU, PyTorch eager takes ~21-27 ms for the MobileNetV3 tower; ONNX Runtime with
-full graph optimisation (conv+BN+activation fusion, no per-op Python dispatch) takes ~5-6 ms, with
+desktop app's default CPU, PyTorch eager takes ~27 ms (p50) for the MobileNetV3 tower; ONNX Runtime with
+full graph optimisation (conv+BN+activation fusion, no per-op Python dispatch) takes ~5.6 ms, with
 cosine 1.000000 against torch and the same top-10 for every QVIM DEV query (this export:
 results/latency/query_encoder/app_export_gate.json; the variant study: demo/results/latency/
 query_encoder). Dynamic int8 quantisation was rejected: torch's changed the top-10 of 44% of queries

@@ -280,15 +280,16 @@ p95 roughly doubles. A desktop app serves one person, so the 1-client row is the
 
 **ONNX and quantisation verdict** for the imitation encoder ([`results/latency/query_encoder`](results/latency/query_encoder),
 [`scripts/query_encoder_eval.py`](scripts/query_encoder_eval.py)). Batch 1 on the CPU at the default
-14 threads, QVIM DEV test split, library vectors from the PyTorch SFX tower:
+14 threads, QVIM DEV test split, library vectors from the PyTorch SFX tower. p50 is the study's first
+pass; its second pass (in brackets) ran under heavy background load and was slower for every variant:
 
 | Variant | p50 ms | MRR | Cosine vs PyTorch (min) | Same top-10 |
 |---|---|---|---|---|
-| PyTorch fp32, `no_grad` (before) | 21-27 | 0.2825 | 1 | 100% |
+| PyTorch fp32, `no_grad` (before) | 27.2 (75.8) | 0.2825 | 1 | 100% |
 | PyTorch `inference_mode` | same within noise | 0.2825 | 1.000000 | 100% |
-| **ONNX Runtime fp32 (adopted)** | **5.0-5.6** | **0.2825** | **1.000000** | **100%** |
+| **ONNX Runtime fp32 (adopted)** | **5.6 (17.6)** | **0.2825** | **1.000000** | **100%** |
 | PyTorch dynamic int8 (Linear layers) | about 10% slower | 0.2825 | 0.9991 | **56%** (rejected) |
-| PyTorch fp32 on the RTX 3070 Ti | 14-19 (cold 0.3-0.85 s) | – | – | – |
+| PyTorch fp32 on the RTX 3070 Ti | 14.0 (16.4), first forward 0.85 s | – | – | – |
 
 * **ONNX Runtime.** About 4x faster, with identical rankings. The study table above used a
   features-only export. The export the app ships (`ort.query_encoder`, the full tower) was checked
