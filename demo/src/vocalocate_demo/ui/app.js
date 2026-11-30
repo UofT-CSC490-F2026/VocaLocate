@@ -750,6 +750,8 @@ function systemDefaultMic(devices) {
 }
 async function getSystemDefaultMicStream() {
   const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  // Without device enumeration the browser's own default is the best available choice.
+  if (!navigator.mediaDevices.enumerateDevices) return navigator.mediaDevices.getUserMedia({ audio });
   const getSystemMic = async () => systemDefaultMic(await navigator.mediaDevices.enumerateDevices());
   let permissionStream = null;
   try {
@@ -758,8 +760,10 @@ async function getSystemDefaultMicStream() {
       permissionStream = await navigator.mediaDevices.getUserMedia({ audio });
       mic = await getSystemMic();
     }
-    if (!mic?.deviceId) throw new Error("System default microphone is unavailable.");
     const permissionTrack = permissionStream?.getAudioTracks()[0];
+    // Some browsers keep device IDs hidden even after permission: record with the stream that already works.
+    if (!mic?.deviceId && permissionTrack?.readyState === "live") return permissionStream;
+    if (!mic?.deviceId) throw new Error("System default microphone is unavailable.");
     const openedId = permissionTrack?.getSettings?.().deviceId;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (permissionTrack?.readyState === "live" && mic.deviceId !== "default" && openedId === mic.deviceId) return permissionStream;
@@ -792,6 +796,12 @@ async function beginRecording() {
   try {
     stream = await getSystemDefaultMicStream();
   } catch (e) {
+    if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) {
+      return showNotice("Microphone access was denied. Allow it for this window, or load an audio file.");
+    }
+    if (e && (e.name === "NotReadableError" || e.name === "AbortError")) {
+      return showNotice("The microphone is in use by another app or couldn't start. Close that app, or load an audio file.");
+    }
     return showNotice("Couldn't select the system default microphone. Check microphone permission and system input settings, or load an audio file.");
   }
   const ctx = new (window.AudioContext || window.webkitAudioContext)();

@@ -622,15 +622,36 @@ test("a refreshed device that also fails to open is not silently replaced", asyn
   app.close();
 });
 
-test("if the browser still hides device IDs after permission, the temporary mic is stopped", async () => {
+test("if the browser still hides device IDs after permission, the permission stream is recorded", async () => {
   const app = await boot({ options: {
     micDevices: [mic("browser-choice"), mic("default")],
     browserMicId: "browser-choice", hideMicIdsUntilPermission: true, hideMicIdsAfterPermission: true,
   } });
   await app.w.startRecording();
   assert.equal(app.mic.requests.length, 1);
+  assert.equal(app.ev("S.rec.stream"), app.mic.streams[0]);
+  assert.equal(app.mic.streams[0].track.readyState, "live");
+  app.w.stopRecording(true);
   assert.equal(app.mic.streams[0].track.readyState, "ended");
-  assert.match(app.$("#notice").textContent, /system default microphone/i);
+  app.close();
+});
+
+test("without device enumeration the browser's default mic is used", async () => {
+  const app = await boot({ options: { micDevices: [mic("macbook")], browserMicId: "macbook" } });
+  app.ev("delete navigator.mediaDevices.enumerateDevices");
+  await app.w.startRecording();
+  assert.equal(app.mic.requests.length, 1);
+  assert.equal(app.mic.requests[0].audio.deviceId, undefined);
+  assert.equal(app.ev("S.rec.stream"), app.mic.streams[0]);
+  app.w.stopRecording(true);
+  app.close();
+});
+
+test("a microphone held by another app gets its own message", async () => {
+  const app = await boot({ options: { micDevices: [mic("macbook")], micFailures: [{ name: "NotReadableError" }] } });
+  await app.w.startRecording();
+  assert.equal(app.mic.streams.length, 0);
+  assert.match(app.$("#notice").textContent, /in use by another app/i);
   app.close();
 });
 
@@ -643,7 +664,7 @@ test("microphone denial after permission bootstrap stops its temporary stream", 
   await app.w.startRecording();
   assert.equal(app.mic.streams.length, 1);
   assert.equal(app.mic.streams[0].track.readyState, "ended");
-  assert.match(app.$("#notice").textContent, /system default microphone/i);
+  assert.match(app.$("#notice").textContent, /access was denied/i);
   app.close();
 });
 
@@ -654,7 +675,7 @@ test("the microphone may be missing or denied", async () => {
   none.close();
   const denied = await boot({ options: { micDenied: true } });
   await denied.w.startRecording();
-  assert.match(denied.$("#notice").textContent, /system default microphone/i);
+  assert.match(denied.$("#notice").textContent, /access was denied/i);
   denied.ev("S.online = false");
   await denied.w.startRecording();
   denied.close();
