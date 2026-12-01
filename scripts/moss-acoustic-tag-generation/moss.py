@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generate acoustic annotations with MOSS-Audio-4B-Instruct.
-The main prompt asks MOSS to generate acoustic tags from audio; Python parses
-those generated tags. If none are parsed, a text-only fallback attempts to
-extract descriptors from the first response.
-Input audio folders are searched recursively. Add --html-report PATH for a
-human-review report; otherwise no report is written. Pipeline code can import
-the inference functions directly.
+"""Generate acoustic keywords with MOSS-Audio-4B-Instruct.
+
+Input audio folders are searched recursively. The bundled prompt asks MOSS to
+describe audible acoustic characteristics and return up to five keywords.
+Each recording is analyzed once and the explicit keyword field is parsed.
+Add --html-report PATH for a human-review report. Pipeline code can import the
+inference functions directly.
 """
 from __future__ import annotations
 
@@ -24,8 +24,7 @@ MODEL_ID = "OpenMOSS-Team/MOSS-Audio-4B-Instruct"
 # TODO: Align file extension support with what's already being processed in pipeline
 EXTENSIONS = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aiff", ".aif"}
 
-DEFAULT_PROMPT_FILE = Path(__file__).resolve().parent / "prompts" / "audio_tag_extraction_instruction.txt"
-DEFAULT_RECOVERY_PROMPT_FILE = Path(__file__).resolve().parent / "prompts" / "tag_extraction.txt"
+DEFAULT_PROMPT_FILE = Path(__file__).resolve().parent / "prompts" / "audio_tag_gen_instruct.txt"
 
 
 def load_prompt(path: Path | str | None = None, *, text: str | None = None) -> str:
@@ -45,31 +44,54 @@ def load_prompt(path: Path | str | None = None, *, text: str | None = None) -> s
     return text.strip()
 
 
+def _keyword_field_text(response: str) -> str | None:
+    """Read the keyword line, or only explicit bullet continuations if it is blank."""
+    lines = response.splitlines()
+    for index, line in enumerate(lines):
+        match = re.match(
+            r"^\s*(?:\*\*)?Acoustic\s+Keywords(?:\*\*)?\s*:\s*(.*?)(?:\s*\*\*)?\s*$",
+            line,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            continue
+        inline = match.group(1).strip().strip("*").strip()
+        if inline:
+            return inline
+        bullets = []
+        bullet_pattern = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.+?)\s*$")
+        for continuation in lines[index + 1:]:
+            if not continuation.strip():
+                if bullets:
+                    break
+                continue
+            bullet = bullet_pattern.match(continuation)
+            if not bullet:
+                break
+            bullets.append(bullet.group(1))
+        return "\n".join(bullets)
+    return None
+
+
 def parse_annotation(raw: str) -> dict:
-    """Accept inline/Markdown labels and retain prose instead of blanking the row."""
-    # Labels may be inline, reordered, Markdown headings, or bullet items.
-    pattern = r"(?<!\w)(?:\*\*)?(description|(?:acoustic\s+)?tags|temporal[ _]pattern|raw[ _]model[ _]output)(?:\*\*)?\s*:(?:\*\*)?\s*"
-    matches = list(re.finditer(pattern, raw, flags=re.IGNORECASE))
-    fields = {}
-    for index, match in enumerate(matches):
-        key = match[1].lower().replace(" ", "_").removeprefix("acoustic_")
-        if key == "raw_model_output":
-            # This label ends the annotation fields. The actual model response
-            # is already captured by annotate_audio(), including this section.
-            break
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(raw)
-        fields.setdefault(key, raw[match.end():end].strip().rstrip("* \n"))
-    if not fields.get("description"):
-        fields["description"] = raw[:matches[0].start()].strip() if matches else raw.strip()
-    tag_text = fields.get("tags", "")
-    tags = split_tags(tag_text)
-    valid = (bool(fields.get("description")) and 1 <= len(tags) <= 5
-             and all(len(tag.split()) <= 6 for tag in tags))
-    result = dict(description=fields.get("description", ""), tags=tags,
-                  temporal_pattern=fields.get("temporal_pattern", "unknown"),
-                  status="success" if valid else "fail")
-    if not valid:
-        result["error"] = "No usable tag list (expected 1–5 short acoustic descriptors); original prose retained."
+    """Parse the explicit acoustic-keywords field from the decoded response."""
+    response = raw.strip()
+    keyword_text = _keyword_field_text(response)
+    candidates = split_tags(keyword_text or "")
+    retained = candidates[:5]
+    rejected = [tag for tag in retained if len(tag.split()) > 6]
+    tags = [tag for tag in retained if len(tag.split()) <= 6]
+    result = {"tags": tags, "status": "success", "final_model_output": response}
+    if len(candidates) > 5:
+        result["warning"] = (
+            "More than five descriptors returned; only the first five unique items were considered in model order."
+        )
+    if rejected:
+        result["status"] = "fail"
+        result["error"] = "One or more retained descriptors exceeded six words and were excluded."
+    elif not tags:
+        result["status"] = "fail"
+        result["error"] = "No Acoustic keywords field with usable descriptors was returned."
     return result
 
 
@@ -138,7 +160,7 @@ def load_runtime(model_id: str, requested_device: str):
     return model, processor, torch
 
 
-def generate_response(prompt, model, processor, torch, audio=None, max_new_tokens=320):
+def generate_response(prompt, model, processor, torch, audio=None, max_new_tokens=1024):
     """Use MOSS's native audio tensors, dtype and token mask."""
     kwargs = {"text": prompt, "return_tensors": "pt"}
     if audio is not None:
@@ -155,51 +177,13 @@ def generate_response(prompt, model, processor, torch, audio=None, max_new_token
     return processor.decode(output[0, input_length:], skip_special_tokens=True).strip()
 
 
-def annotate_audio(audio, prompt, model, processor, torch, *, recovery_prompt: str | None = None) -> dict:
-    """Analyze audio, then recover tags from text only if the parser found none.
-
-    In the first pass, the supplied prompt asks MOSS to generate acoustic tags
-    directly from the recording. Python then extracts those already-generated
-    tags from the response's labeled fields.
-
-    If MOSS returns text without a parseable tag list, the fallback receives
-    only that text response. It salvages acoustic descriptors
-    already written there; it does not listen again or correct acoustic mistakes.
-    Responses with parsed tags return immediately without a second model call.
-    Recovery instructions come from the supplied text or prompts/tag_extraction.txt.
-    """
-    # Pass 1: Ask MOSS for tags from AUDIO, then parse its generated tag fields.
+def annotate_audio(audio, prompt, model, processor, torch) -> dict:
+    """Analyze the recording once and parse only its explicit keyword field."""
     audio_response = generate_response(prompt, model, processor, torch, audio=audio)
-    result = {"raw_model_output": audio_response, **parse_annotation(audio_response)}
-    if result["tags"] or not audio_response:
-        return result
-
-    # Pass 2 (fallback): RESPONSE TEXT ONLY -> descriptors copied from that text.
-    # The main prompt already requested tags. This recovers a missing tag field
-    # from the resulting prose; no audio is resent or analyzed in this pass.
-    try:
-        recovery_instructions = (load_prompt(DEFAULT_RECOVERY_PROMPT_FILE)
-                                 if recovery_prompt is None else load_prompt(text=recovery_prompt))
-        text_extraction_prompt = recovery_instructions + "\n\nMODEL RESPONSE TO PROCESS\n" + audio_response
-        text_extraction_response = generate_response(
-            text_extraction_prompt, model, processor, torch, audio=None, max_new_tokens=96,
-        )
-        result["raw_model_output"] += "\n\nText-only tag extraction:\n" + text_extraction_response
-        normalize = lambda value: " ".join(value.casefold().replace("_", " ").split())
-        source = normalize(audio_response)
-        # Check textual presence only; this does not verify accuracy against audio.
-        tags = [tag for tag in split_tags(text_extraction_response)
-                if len(tag.split()) <= 6
-                and re.search(r"(?<!\w)" + re.escape(normalize(tag)) + r"(?!\w)", source)]
-        if tags:
-            result.update(tags=tags[:5], status="success")
-            result.pop("error", None)
-    except (OSError, ValueError, RuntimeError) as exc:
-        result.update(status="fail", error=f"Text-only extraction failed: {exc}")
-    return result
+    return {"raw_model_output": audio_response, **parse_annotation(audio_response)}
 
 
-def generate_annotation(path, prompt, max_seconds, model, processor, torch, *, recovery_prompt: str | None = None) -> dict:
+def generate_annotation(path, prompt, max_seconds, model, processor, torch) -> dict:
     """Return one annotation dictionary without generating files or importing report code."""
     from src.audio_io import load_audio
 
@@ -210,7 +194,7 @@ def generate_annotation(path, prompt, max_seconds, model, processor, torch, *, r
         audio = audio[:max(1, int(max_seconds * sample_rate))]
     if len(audio) == 0:
         raise ValueError("Empty audio")
-    result = annotate_audio(audio, prompt, model, processor, torch, recovery_prompt=recovery_prompt)
+    result = annotate_audio(audio, prompt, model, processor, torch)
     result.update(duration_sec=round(full_seconds, 3),
                   analyzed_sec=round(len(audio) / sample_rate, 3), sample_rate=sample_rate)
     return result
@@ -222,9 +206,7 @@ def main(argv=None) -> int:
     prompts = parser.add_mutually_exclusive_group()
     prompts.add_argument("--prompt", help="Complete inline prompt, including output-format instructions")
     prompts.add_argument("--prompt-file", type=Path,
-                         help="Complete UTF-8 prompt file; default: bundled prompts/audio_tag_extraction_instruction.txt")
-    parser.add_argument("--recovery-prompt-file", type=Path, default=DEFAULT_RECOVERY_PROMPT_FILE,
-                        help="UTF-8 instructions for text-only tag recovery; default: bundled prompts/tag_extraction.txt")
+                         help="Complete UTF-8 prompt file; default: bundled prompts/audio_tag_gen_instruct.txt")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--html-report", type=Path, metavar="PATH",
                         help="Generate an HTML review report at PATH, e.g. reports/review.html; relative paths resolve beside this script")
@@ -250,7 +232,6 @@ def main(argv=None) -> int:
         if not files:
             raise ValueError("No supported audio files found")
         prompt = load_prompt(args.prompt_file, text=args.prompt)
-        recovery_prompt = load_prompt(args.recovery_prompt_file)
         report = None
         if args.html_report is not None:
             # Human review is optional; pipeline imports do not depend on HTML code.
@@ -268,7 +249,7 @@ def main(argv=None) -> int:
         try:
             for index, path in enumerate(files, 1):
                 record = {"file": str(path), "source_key": path.relative_to(folder).as_posix(),
-                          "model": model_id, "prompt": prompt, "recovery_prompt": recovery_prompt,
+                          "model": model_id, "prompt": prompt,
                           "generated_at": datetime.now(timezone.utc).isoformat(),
                           "max_seconds": args.max_seconds}
                 try:
@@ -276,14 +257,14 @@ def main(argv=None) -> int:
                         record["file_sha256"] = hashlib.file_digest(audio_file, "sha256").hexdigest()
                     record.update(generate_annotation(
                         path, prompt, args.max_seconds, model, processor, torch,
-                        recovery_prompt=recovery_prompt,
                     ))
                 except Exception as exc:
                     record.update(status="fail", tags=[], error=f"{type(exc).__name__}: {exc}")
                 if report is not None:
                     records.append(record)
                 failures += record["status"] != "success"
-                print(f"[{index}/{len(files)}] {record['source_key']}: {record['status']} {record['tags']}", flush=True)
+                print(f"[{index}/{len(files)}] {record['source_key']}: {record['status']} "
+                      f"Acoustic keywords: {', '.join(record.get('tags', [])) or '—'}", flush=True)
                 if record.get("error"):
                     print(f"  {record['error']}", flush=True)
         finally:
