@@ -49,9 +49,13 @@ def _load_48k(path: str, max_sec: float = 10.0) -> np.ndarray:
 class ClapScorer:
     """Embeds text and audio files into CLAP's shared space (unit vectors)."""
 
-    def __init__(self, model_name: str = DEFAULT_CLAP, device: str = "auto", backend: str = "hf", batch_size: int = 32):
+    def __init__(self, model_name: str = DEFAULT_CLAP, device: str = "auto", backend: str = "hf", batch_size: int = 32,
+                 revision: str | None = None, cache_dir: str | None = None, local_files_only: bool = False):
         self.model_name, self.backend, self.batch_size = model_name, backend, batch_size
-        self.version = f"clap:{model_name}" if backend == "hf" else "clap:fake"
+        self.revision, self.cache_dir = revision, cache_dir
+        self.version = f"clap:{model_name}@{revision}" if backend == "hf" and revision else (
+            f"clap:{model_name}" if backend == "hf" else "clap:fake"
+        )
         if backend == "fake":
             return
         if backend != "hf":
@@ -62,9 +66,11 @@ class ClapScorer:
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.torch, self.device = torch, torch.device(device)
-        self.model = ClapModel.from_pretrained(model_name).to(self.device).eval()
-        self.features = ClapFeatureExtractor.from_pretrained(model_name)
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        load_options = {"revision": revision, "cache_dir": cache_dir, "local_files_only": local_files_only}
+        load_options = {key: value for key, value in load_options.items() if value is not None}
+        self.model = ClapModel.from_pretrained(model_name, **load_options).to(self.device).eval()
+        self.features = ClapFeatureExtractor.from_pretrained(model_name, **load_options)
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name, **load_options)
 
     # -- text ---------------------------------------------------------------
     def embed_text(self, texts: list[str]) -> np.ndarray:

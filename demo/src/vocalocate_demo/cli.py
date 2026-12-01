@@ -11,6 +11,7 @@
     benchmark-onnx  score an exported ONNX embedding model (e.g. the QVIM 2025 winner's) on a benchmark
     recipe    the QVIM 2025 winning recipe on a source, one run per negative source (A, B, C, controls)
     recipe-text  the text-hint test on saved recipe models
+    calibrate-fusion  choose a voice/text weight on validation or score it on held-out data
     app       the VocaLocate web app: index folders, record an imitation, search, preview, drag out
 """
 
@@ -94,6 +95,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=int, help="pipeline worker processes")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="command", required=True)
+    from .fusion_calibration.calibrate_fusion import build_parser as calibration_parser
+
+    calibration_parser(sub.add_parser("calibrate-fusion", help="calibrate saved voice and CLAP models"))
 
     r = sub.add_parser("run", help="full demo on synthetic data")
     r.add_argument("--workdir", type=Path, default=Path("demo_out"))
@@ -193,6 +197,10 @@ def _default_config(args) -> Path | None:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "calibrate-fusion":
+        from .fusion_calibration.calibrate_fusion import execute
+
+        return execute(args)
     # Reports contain characters like "−" and "Δ"; Windows consoles and redirects default to cp1252.
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
