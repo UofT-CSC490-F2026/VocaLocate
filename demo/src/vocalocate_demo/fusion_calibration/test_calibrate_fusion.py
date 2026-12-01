@@ -12,7 +12,8 @@ import pytest
 import soundfile as sf
 
 from vocalocate_demo.fusion_calibration import calibrate_fusion as calibration
-from vocalocate_demo.cli import main
+
+main = calibration.main
 
 
 def _write_manifest(path, columns, rows):
@@ -77,16 +78,18 @@ def test_calibrate_fusion_separates_phases_and_reuses_scores(tmp_path, monkeypat
     monkeypatch.setattr(calibration, "_load_voice", lambda *_args: (None, None))
     monkeypatch.setattr(calibration.T, "embed", embed_voice)
     monkeypatch.setattr(calibration, "ClapScorer", FakeClap)
+    snapshot = tmp_path / "clap-snapshot"
+    snapshot.mkdir()
     common = [
         "--query-manifest", str(query_csv), "--candidate-manifest", str(reference_csv),
         "--audio-root", str(tmp_path), "--checkpoint", str(checkpoint),
         "--hint-condition", "combined", "--dataset", "synthetic",
         "--device", "cpu", "--output-dir", str(output),
-        "--clap-revision", "0" * 40,
+        "--clap-model", str(snapshot),
     ]
-    validate = ["calibrate-fusion", "validate", *common]
+    validate = ["validate", *common]
     evaluate = [
-        "calibrate-fusion", "evaluate", *common,
+        "evaluate", *common,
         "--alpha", "1", "--validation-report", str(validation_path),
     ]
 
@@ -134,7 +137,10 @@ def test_calibrate_fusion_separates_phases_and_reuses_scores(tmp_path, monkeypat
     bad_report.write_text("{}")
     assert main([*evaluate, "--validation-report", str(bad_report)]) == 2
     assert "must be a validation phase report" in capsys.readouterr().err
-    assert main([*evaluate, "--dataset", "changed", "--clap-revision", "1" * 40]) == 2
+    other_snapshot = tmp_path / "other-clap"
+    other_snapshot.mkdir()
+    (other_snapshot / "config.json").write_text("{}")
+    assert main([*evaluate, "--clap-model", str(other_snapshot)]) == 2
     assert "differ from validation" in capsys.readouterr().err
     assert main([*validate, "--batch-size", "0"]) == 2
     assert "must be positive" in capsys.readouterr().err
@@ -242,14 +248,16 @@ def test_exclude_recordings_filters_references_and_target_queries_before_scoring
     monkeypatch.setattr(calibration, "_load_voice", lambda *_args: (None, None))
     monkeypatch.setattr(calibration.T, "embed", embed_voice)
     monkeypatch.setattr(calibration, "ClapScorer", FakeClap)
+    snapshot = tmp_path / "clap-snapshot"
+    snapshot.mkdir()
     common = [
         "--query-manifest", str(query_csv), "--candidate-manifest", str(reference_csv),
         "--audio-root", str(tmp_path), "--checkpoint", str(checkpoint),
         "--hint-condition", "combined", "--dataset", "synthetic",
         "--device", "cpu", "--output-dir", str(output),
-        "--clap-revision", "0" * 40, "--exclude-recordings", str(exclusion_csv),
+        "--clap-model", str(snapshot), "--exclude-recordings", str(exclusion_csv),
     ]
-    assert main(["calibrate-fusion", "validate", *common]) == 0
+    assert main(["validate", *common]) == 0
     validation = json.loads(validation_path.read_text(encoding="utf-8"))
     exclusion = validation["recording_exclusion"]
     assert exclusion["excluded_candidate_ids"] == ["test-0", "val-0"]
@@ -259,7 +267,7 @@ def test_exclude_recordings_filters_references_and_target_queries_before_scoring
 
     evaluation_path = output / "evaluation.json"
     assert main([
-        "calibrate-fusion", "evaluate", *common,
+        "evaluate", *common,
         "--alpha", str(validation["selected_alpha"]), "--validation-report", str(validation_path),
     ]) == 0
     evaluation = json.loads(evaluation_path.read_text(encoding="utf-8"))
@@ -432,12 +440,12 @@ def test_inventory_and_exclusion_csv_validation(tmp_path):
 
 def test_local_model_and_device_guards(tmp_path, monkeypatch):
     import torch
-    args = SimpleNamespace(clap_model=str(tmp_path), clap_revision=None)
+    args = SimpleNamespace(clap_model=str(tmp_path))
     (tmp_path / "weights").write_bytes(b"weights")
     calibration._check_clap_reference(args)
     assert calibration._clap_assets_hash(args.clap_model)
     args.clap_model = "org/model"
-    with pytest.raises(calibration.CalibrationError, match="immutable"):
+    with pytest.raises(calibration.CalibrationError, match="local CLAP snapshot"):
         calibration._check_clap_reference(args)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
@@ -486,7 +494,7 @@ def test_compatibility_rejects_same_split_duplicate_audio(tmp_path, duplicate, m
     c["audio_path"] = [str(a), str(b)]
     q["imitation_path"] = str(voice)
     args = SimpleNamespace(
-        checkpoint=a, clap_model="org/model", clap_revision="0" * 40, hint_condition="combined",
+        checkpoint=a, clap_model="org/model", hint_condition="combined",
     )
     with pytest.raises(calibration.CalibrationError, match=message):
         calibration._compatibility(args, q, c, calibration.load_config(None))
@@ -519,8 +527,7 @@ def test_clap_load_failure_is_actionable(tmp_path, monkeypatch):
     c["audio_path"] = [str(tmp_path / name) for name in c.audio_path]
     args = SimpleNamespace(output_dir=tmp_path, split="val", hint_condition="combined",
                            _hash_cache={}, checkpoint=tmp_path / "voice.pt", device="cpu",
-                           clap_model="org/model", batch_size=1, clap_revision=None,
-                           clap_cache_dir=None, local_files_only=True)
+                           clap_model="org/model", batch_size=1)
     monkeypatch.setattr(calibration, "_prepare_split", lambda *unused: (
         None, {f"ref:{clip}": tmp_path / f"{clip}.wav" for clip in c.clip_id}, ["q"], [],
     ))
@@ -558,10 +565,9 @@ def test_standalone_cli_and_run_dispatch(tmp_path, monkeypatch, capsys):
             "validate", "--query-manifest", "queries.csv", "--candidate-manifest", "refs.csv",
             "--audio-root", str(tmp_path), "--checkpoint", str(checkpoint), "--dataset", "fixture",
             "--hint-condition", "combined", "--output-dir", str(tmp_path), "--device", "cpu",
-            "--preprocessing-config", "config.toml", "--clap-cache-dir", "models",
+            "--preprocessing-config", "config.toml", "--clap-model", str(tmp_path),
         ]) == 0
     assert captured[0].preprocessing_config.is_absolute()
-    assert captured[0].clap_cache_dir.is_absolute()
     with pytest.raises(calibration.CalibrationError, match="Unknown calibration phase"):
         calibration.run(SimpleNamespace(calibration_phase="invalid"))
     monkeypatch.setattr(sys, "argv", ["calibrate_fusion.py", "--help"])

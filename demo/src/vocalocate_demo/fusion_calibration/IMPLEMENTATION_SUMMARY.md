@@ -25,7 +25,7 @@ Use `--validation-split` and `--evaluation-split` if your CSVs use other labels,
 
 Run from the repository root with Python 3.11 or 3.12 and the VocaLocate demo and pipeline installed (`python -m pip install -e ./pipeline -e "./demo[text]"`). Export PR #74 annotations and the final hints into UTF-8 CSVs. For manifests shared by Windows and Modal, use paths relative to `--audio-root`, such as `reference/rain.wav`. The command embeds the supplied text hint directly.
 
-Set shared options once in Bash or Zsh. Replace the example paths and choose your device before running. Use `cpu` for a local CPU or `cuda` inside a prepared Modal GPU environment. The CLI runs where you launch it. The example uses a prepared local CLAP snapshot. When using a Hugging Face model ID, also supply its full commit SHA with `--clap-revision`. Set `--clap-cache-dir` and `--preprocessing-config` as needed.
+Set shared options once in Bash or Zsh. Replace the example paths and choose your device before running. Use `cpu` for a local CPU or `cuda` inside a prepared Modal GPU environment. The CLI runs where you launch it. Prepare a local CLAP snapshot containing the model, tokenizer, and feature extractor. Pass its directory with `--clap-model`. Use the same snapshot for both phases. Set `--preprocessing-config` as needed.
 
 ```sh
 common=(
@@ -34,21 +34,20 @@ common=(
   --audio-root /path/to/audio
   --checkpoint /path/to/shared.pt
   --clap-model /path/to/clap-snapshot
-  --local-files-only
   --hint-condition combined
   --dataset qvim
   --device cpu
   --output-dir /path/to/output
 )
 
-vocalocate-demo calibrate-fusion validate "${common[@]}" \
+python -m vocalocate_demo.fusion_calibration.calibrate_fusion validate "${common[@]}" \
   --validation-split val --report /path/to/output/validation.json
 ```
 
 The default α increment is 0.01. Pass `--beta 0.1` for a coarser sweep. Both grids can use the same cached voice and CLAP scores. Copy `selected_alpha` from the validation report into the placeholder below.
 
 ```sh
-vocalocate-demo calibrate-fusion evaluate "${common[@]}" \
+python -m vocalocate_demo.fusion_calibration.calibrate_fusion evaluate "${common[@]}" \
   --evaluation-split test --alpha "<INSERT VALUE FROM VALIDATION>" \
   --validation-report /path/to/output/validation.json \
   --report /path/to/output/evaluation.json
@@ -65,18 +64,17 @@ $common = @(
   '--audio-root', 'C:\VocaLocate data\audio',
   '--checkpoint', 'C:\VocaLocate data\shared.pt',
   '--clap-model', 'C:\VocaLocate data\clap-snapshot',
-  '--local-files-only',
   '--hint-condition', 'combined',
   '--dataset', 'qvim',
   '--device', 'cpu',
   '--output-dir', 'C:\VocaLocate data\output'
 )
 
-vocalocate-demo calibrate-fusion validate @common --validation-split val
+python -m vocalocate_demo.fusion_calibration.calibrate_fusion validate @common --validation-split val
 $validation = 'C:\VocaLocate data\output\validation.json'
 $selected = (Get-Content -LiteralPath $validation -Raw | ConvertFrom-Json).selected_alpha
 $alpha = ([double]$selected).ToString([System.Globalization.CultureInfo]::InvariantCulture)
-vocalocate-demo calibrate-fusion evaluate @common --evaluation-split test --alpha "$alpha" --validation-report $validation
+python -m vocalocate_demo.fusion_calibration.calibrate_fusion evaluate @common --evaluation-split test --alpha "$alpha" --validation-report $validation
 ```
 
 ### Modal

@@ -30,7 +30,7 @@ from .. import train as T
 from ..data import fit_frames
 from ..fusion import fuse, znorm
 from ..model import DualEncoder
-from ..text import DEFAULT_CLAP, ClapScorer
+from ..text import ClapScorer
 
 log = logging.getLogger(__name__)
 
@@ -319,12 +319,9 @@ def _clap_assets_hash(model_name: str) -> str | None:
 
 def _check_clap_reference(args) -> None:
     local_assets = Path(args.clap_model).expanduser()
-    if local_assets.is_dir():
-        args.clap_model = str(local_assets.resolve())
-    else:
-        revision = str(args.clap_revision or "")
-        if len(revision) != 40 or any(char not in "0123456789abcdefABCDEF" for char in revision):
-            raise CalibrationError("Remote CLAP models require an immutable 40-character Hugging Face commit in --clap-revision")
+    if not local_assets.is_dir():
+        raise CalibrationError("--clap-model must point to a local CLAP snapshot directory")
+    args.clap_model = str(local_assets.resolve())
 
 
 def _training_inventory(args, hash_cache: dict[str, str]) -> dict[str, Any] | None:
@@ -646,9 +643,7 @@ def _score_split(args, cfg: PipelineConfig, qs: pd.DataFrame, cs: pd.DataFrame,
     voice_scores = (voice_q @ voice_c.T).astype(np.float32)
 
     try:
-        clap = ClapScorer(args.clap_model, device=args.device, backend="hf", batch_size=args.batch_size,
-                          revision=args.clap_revision, cache_dir=args.clap_cache_dir,
-                          local_files_only=args.local_files_only)
+        clap = ClapScorer(args.clap_model, device=args.device, backend="hf", batch_size=args.batch_size)
         audio = clap.embed_audio(list(cleaned_candidates[f"ref:{cid}"] for cid in cs.clip_id))
         text_vectors = clap.embed_text(list(qs.text_hint))
     except Exception as exc:
@@ -681,7 +676,7 @@ def _compatibility(args, queries: pd.DataFrame, candidates: pd.DataFrame, cfg: P
     local_clap_hash = _clap_assets_hash(args.clap_model)
     model = {"implementation": CALIBRATION_VERSION, "checkpoint_sha256": checkpoint_hash,
              "clap_model": "local_snapshot" if local_clap_hash is not None else args.clap_model,
-             "clap_revision": args.clap_revision, "preprocessing": preproc,
+             "preprocessing": preproc,
              "clap_local_assets_sha256": local_clap_hash,
              "hint_condition": args.hint_condition,
              "recording_exclusion_signature": getattr(args, "_recording_exclusion", {}).get(
@@ -912,10 +907,7 @@ def _common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--candidate-manifest", type=Path, required=True)
     parser.add_argument("--audio-root", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, required=True, help="trusted VocaLocate voice checkpoint")
-    parser.add_argument("--clap-model", default=DEFAULT_CLAP)
-    parser.add_argument("--clap-revision", help="immutable Hugging Face commit/revision for CLAP")
-    parser.add_argument("--clap-cache-dir", type=Path)
-    parser.add_argument("--local-files-only", action="store_true", help="load CLAP only from the local model cache")
+    parser.add_argument("--clap-model", required=True, help="path to a local CLAP snapshot directory")
     parser.add_argument("--preprocessing-config", type=Path, help="pipeline TOML with audio and feature settings")
     parser.add_argument("--training-inventory", type=Path,
                         help="optional CSV of training recording IDs, SHA-256 values, and/or audio paths")
@@ -931,9 +923,8 @@ def _common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seed", type=int, default=490)
 
 
-def build_parser(parser: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
-    """Add calibration phases to a parser or create a standalone parser."""
-    parser = parser or argparse.ArgumentParser(description=__doc__)
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="calibration_phase", required=True)
     val = sub.add_parser("validate", help="cache scores and choose alpha on validation only")
     _common_arguments(val)
@@ -953,7 +944,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def execute(args) -> int:
-    """Run parsed args from either this module or the main demo CLI."""
+    """Run the selected calibration phase."""
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
@@ -978,8 +969,6 @@ def execute(args) -> int:
             args.training_inventory = args.training_inventory.expanduser().resolve()
         if args.exclude_recordings:
             args.exclude_recordings = args.exclude_recordings.expanduser().resolve()
-        if args.clap_cache_dir:
-            args.clap_cache_dir = args.clap_cache_dir.expanduser().resolve()
         if args.calibration_phase == "evaluate":
             args.validation_report = args.validation_report.expanduser().resolve()
         report = run(args)
