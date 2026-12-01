@@ -21,10 +21,10 @@ from pathlib import Path
 # Identifies the MOSS model weights and configurations to pull from HF
 MODEL_ID = "OpenMOSS-Team/MOSS-Audio-4B-Instruct"
 
-# TODO: Align file extension support with what's already being processed in pipeline
-EXTENSIONS = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aiff", ".aif"}
+# Match the audio formats accepted by the data processing pipeline.
+EXTENSIONS = {".wav", ".flac", ".aiff", ".aif", ".ogg", ".mp3"}
 
-DEFAULT_PROMPT_FILE = Path(__file__).resolve().parent / "prompts" / "audio_tag_gen_instruct.txt"
+DEFAULT_PROMPT_FILE = Path(__file__).resolve().parent / "prompts" / "acoustic_keyword_gen_instruction.txt"
 
 
 def load_prompt(path: Path | str | None = None, *, text: str | None = None) -> str:
@@ -206,7 +206,7 @@ def main(argv=None) -> int:
     prompts = parser.add_mutually_exclusive_group()
     prompts.add_argument("--prompt", help="Complete inline prompt, including output-format instructions")
     prompts.add_argument("--prompt-file", type=Path,
-                         help="Complete UTF-8 prompt file; default: bundled prompts/audio_tag_gen_instruct.txt")
+                         help=f"Complete UTF-8 prompt file; default: bundled prompts/{DEFAULT_PROMPT_FILE.name}")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--html-report", type=Path, metavar="PATH",
                         help="Generate an HTML review report at PATH, e.g. reports/review.html; relative paths resolve beside this script")
