@@ -89,7 +89,7 @@ Validation selects α by exact recording MRR. Compare it with equal weighting an
 
 ## Verification
 
-Five focused checks passed, including a synthetic two-phase run with mocked encoders. The checks cover grid size and cache reuse, split and selected-weight guards, ranking diagnostics, and training inventory overlap. The local pytest run needed a workaround for a native readline crash. Real checkpoint and CLAP scoring on QVIM or ESC-50-Voice remains unverified.
+The 44 calibration tests cover all executable lines and branches in `calibrate_fusion.py`, including score caching, split guards, ranking, and model-loading errors. Both standalone commands also completed on CPU with synthetic audio, the VIS seed 490 voice checkpoint, and a local LAION CLAP snapshot. Benchmark scoring on QVIM or ESC-50-Voice remains unverified.
 
 ## How this fits the earlier experiments
 

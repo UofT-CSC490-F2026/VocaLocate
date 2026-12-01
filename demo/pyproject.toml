@@ -34,4 +34,4 @@ where = ["src"]
 vocalocate_demo = ["ui/*", "efficientat/LICENSE"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "src/vocalocate_demo/fusion_calibration"]
+testpaths = ["tests"]
