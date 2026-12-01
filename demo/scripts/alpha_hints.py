@@ -64,6 +64,17 @@ def _words(text: str) -> list[str]:
     return out
 
 
+def literal_fields(category: str, group_key: str) -> tuple[str, str]:
+    """(sound category, file-name phrase) as #74's literal prompt defines them, without an LLM."""
+    cls = " ".join(_words(category)) or category.lower()
+    name = Path(group_key.split(":", 1)[-1]).name
+    name = re.sub(r"(\.(wav|flac|aiff?|ogg|mp3))+$", "", name, flags=re.IGNORECASE)
+    parts = name.split("_")
+    titled = [p for p in parts if " " in p.strip()]
+    words = _words(" ".join(titled or parts))
+    return cls, " ".join(dict.fromkeys(words))
+
+
 def literal_hints(category: str, group_key: str) -> dict[str, str]:
     """The two deterministic rungs for one reference sound."""
     cls = " ".join(_words(category)) or category.lower()
@@ -144,7 +155,8 @@ def main(argv: list[str] | None = None) -> dict:
         hints = []
         for row in cands.itertuples():
             h = literal_hints(row.category, row.group_key)
-            h.update({k: v for k, v in extra.get(row.group_key, {}).items() if isinstance(v, str) and v.strip()})
+            h.update({k: v for k, v in extra.get(row.group_key, {}).items()
+                          if not k.startswith("_") and isinstance(v, str) and v.strip()})
             hints.append(h)
             hint_rows.append({"benchmark": bench, "group_key": row.group_key, **h})
         rungs = sorted({k for h in hints for k in h}, key=lambda k: (k not in ("class", "class_filename"), k))
