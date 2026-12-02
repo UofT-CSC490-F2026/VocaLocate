@@ -739,6 +739,27 @@ test("loading or dropping an audio file searches with it", async () => {
   app.close();
 });
 
+test("the page says what inputs work and how to read the score bars", async () => {
+  const app = await boot({ routes: searchRoute });
+  const text = (sel) => app.$(sel).textContent.replace(/\s+/g, " ").trim();
+  // Imitations: one 20 s limit for recording and files, the 10 s the model matches, and the formats.
+  assert.match(text("#in-guide"), /^Up to 20 s; the first 10 s of sound are used for matching\. Files: WAV, MP3, FLAC, OGG, M4A/);
+  assert.equal(app.$("#pad").getAttribute("aria-describedby"), "pad-hint in-guide");
+  // Text: short works best, long text is cut off.
+  assert.match(app.$("#hint").title, /few words work best.*cut off/);
+  assert.match(app.$("#tq").title, /short description works best.*cut off/);
+  // Libraries: the indexed formats and that other files are skipped.
+  assert.match(text("#lib-guide"), /WAV, FLAC, AIFF, OGG and MP3 files; other files are skipped.*under 0\.1 s.*cut to 20 s, and matching uses their first 10 s/);
+  // Results: the bar is relative to this list; the tooltip still carries the score's parts.
+  assert.match(text("#r-legend"), /^Bars are relative to these results/);
+  app.$("#hint").value = "bark";
+  await app.w.handleFile(file());
+  await flush();
+  assert.ok(app.$("#r-list .score").title.length > 0);
+  app.close();
+});
+
+
 test("an unreadable file shows an error, and a failed example download keeps the query", async () => {
   const app = await boot({ routes: { "GET /api/example/7": { status: 404 } }, options: { decodeFails: true } });
   await app.w.handleFile(file("bad.txt"));
@@ -1420,27 +1441,6 @@ test("a sentence-long voice hint is shortened by the engine and the UI says so",
   rw.hidden = false;
   click(app, "#take-clear");
   assert.equal(rw.hidden, true);
-  app.close();
-});
-
-// ------------------------------------------------------------------ input guidance and the score note
-test("the page says what inputs work and how to read the score bars", async () => {
-  const app = await boot({ routes: searchRoute });
-  const text = (sel) => app.$(sel).textContent.replace(/\s+/g, " ").trim();
-  // Imitations: one 20 s limit for recording and files, the 10 s the model matches, and the formats.
-  assert.match(text("#in-guide"), /^Up to 20 s; the first 10 s of sound are used for matching\. Files: WAV, MP3, FLAC, OGG, M4A/);
-  assert.equal(app.$("#pad").getAttribute("aria-describedby"), "pad-hint in-guide");
-  // Text: short works best, long text is cut off.
-  assert.match(app.$("#hint").title, /few words work best.*cut off/);
-  assert.match(app.$("#tq").title, /short description works best.*cut off/);
-  // Libraries: the indexed formats and that other files are skipped.
-  assert.match(text("#lib-guide"), /WAV, FLAC, AIFF, OGG and MP3 files; other files are skipped/);
-  // Results: the bar is relative to this list; the tooltip still carries the score's parts.
-  assert.match(text("#r-legend"), /^Bars are relative to these results/);
-  app.$("#hint").value = "bark";
-  await app.w.handleFile(file());
-  await flush();
-  assert.ok(app.$("#r-list .score").title.length > 0);
   app.close();
 });
 

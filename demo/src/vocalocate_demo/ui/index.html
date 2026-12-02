@@ -134,7 +134,7 @@
       </button>
     </div>
     <p class="note">Search runs on the library you select. Files are read in place; new and changed files are picked up on rescan.</p>
-    <p class="note" id="lib-guide">Indexes WAV, FLAC, AIFF, OGG and MP3 files; other files are skipped, as are silent ones. Matching uses the first 10 s of each sound.</p>
+    <p class="note" id="lib-guide">Indexes WAV, FLAC, AIFF, OGG and MP3 files; other files are skipped, as are silent, unreadable or very short (under 0.1 s) ones. Longer sounds are kept but cut to 20 s, and matching uses their first 10 s.</p>
     <ul id="libs" class="libs"></ul>
     <div class="drawer-foot">
       <button type="button" class="btn primary" id="add-folder">
