@@ -1244,8 +1244,7 @@ function renderEmpty() {
       el("dt", {}, el("kbd", {}, "Space")), el("dd", {}, "Record, then stop to search"),
       S.missing.has("text-search") ? null : [el("dt", {}, "Type"), el("dd", {}, "Or describe the sound in words, above")],
       el("dt", {}, el("kbd", {}, "↑"), " ", el("kbd", {}, "↓")), el("dd", {}, "Move through matches and hear each one"),
-      el("dt", {}, el("kbd", {}, "Enter")), el("dd", {}, "Play or stop the selected match"),
-      el("dt", {}, "Drag"), el("dd", {}, "Pull a row into your editor or a folder")));
+      el("dt", {}, el("kbd", {}, "Enter")), el("dd", {}, "Play or stop the selected match")));
 }
 // Where a search's time went, from the response's per-stage `timings` (ms), for the summary's tooltip.
 function stageTitle(t) {

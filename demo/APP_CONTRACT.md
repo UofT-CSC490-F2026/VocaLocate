@@ -27,7 +27,7 @@ owns `src/vocalocate_demo/ui/*` only. Neither edits the other's files.
    incremental rescan picks up new/changed files. The user lands directly on search.
 5. Search: press Space (or click the big record button) → speak → release/stop → results appear in
    place automatically (no Search button needed). Typing a hint re-ranks with ~300 ms debounce.
-   Drag a result into an editor; click to preview.
+   Click a result to preview.
 
 ## Per-user data dir
 

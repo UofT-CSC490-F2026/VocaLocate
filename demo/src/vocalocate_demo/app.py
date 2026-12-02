@@ -9,7 +9,7 @@ It follows the "High-Level Product Flow":
 3. Record an imitation in the browser (or upload one, or pick a demo example).
 4. Optionally add a text hint, scored with CLAP and fused with the voice score.
 5-6. Ranked results on their own page: file name, project folder, path,
-   similarity, a 5-second preview and native drag-and-drop out of the browser.
+   similarity and a 5-second preview.
 7. Refine: change the hint or model and search again. The query embedding,
    text scores and library index are all cached, so nothing is recomputed.
 
