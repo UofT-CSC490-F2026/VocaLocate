@@ -10,6 +10,9 @@ imitating it with their voice ("pshhh", "bonk"), optionally adding a short text 
 the search model, the AWS infrastructure that runs it, and the model experiments and local search
 app built on top.
 
+The [QVIM fusion guide](demo/results/fusion_calibration_qvim/README.md) covers text hints,
+voice-weight calibration, held-out results, and how to reproduce the experiment.
+
 ## Try the app
 
 The quickest way to see a search: train small models on the synthetic demo data (about a minute on
@@ -45,9 +48,9 @@ folder). Details are in [`demo/README.md`](demo/README.md#the-app).
 | Python source | Lines | Line coverage | Branches | Branch coverage |
 | --- | ---: | ---: | ---: | ---: |
 | Pipeline | 1444/1444 | 100.00% | 382/382 | 100.00% |
-| Demo | 5626/5626 | 100.00% | 1772/1772 | 100.00% |
-| Modal training | 84/84 | 100.00% | 22/22 | 100.00% |
-| **Combined** | 7154/7154 | **100.00%** | 2176/2176 | **100.00%** |
+| Demo | 6146/6146 | 100.00% | 1956/1956 | 100.00% |
+| Modal training | 179/179 | 100.00% | 40/40 | 100.00% |
+| **Combined** | 7769/7769 | **100.00%** | 2378/2378 | **100.00%** |
 | Search UI (JavaScript) | 1634/1637 | 99.82% | 1144/1178 | 97.11% |
 
 Scope: first-party VocaLocate Python code, plus the search UI's JavaScript on its own row (app.js, measured with c8 under jsdom; not part of the combined total or the gate). Terraform is checked separately by the infra workflow. Vendored EfficientAT and the A3/A4 Nanochat experiments are excluded.
