@@ -7,6 +7,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 // voice model matches the first 10 s of sound.
 const MAX_QUERY_SEC = 20;
 const MAX_UPLOAD_BYTES = 25_000_000;
+// Imitation files the app accepts (the file picker shows only these; a dropped file is checked by name).
+const QUERY_EXTS = [".wav", ".mp3", ".flac", ".ogg", ".m4a"];
 const PREVIEW_SEC = 5;
 const HINT_DEBOUNCE_MS = 300;
 const TEXT_DEBOUNCE_MS = 200;
@@ -930,6 +932,10 @@ function stopRecording(discard = false) {
 
 async function handleFile(file) {
   if (!file) return;
+  if (!QUERY_EXTS.some((ext) => file.name.toLowerCase().endsWith(ext))) {
+    showNotice(`"${file.name}" isn't a supported format. Use a WAV, MP3, FLAC, OGG or M4A file.`);
+    return;
+  }
   if (file.size > MAX_UPLOAD_BYTES) {
     showNotice("File exceeds the 25 MB upload limit.");
     return;

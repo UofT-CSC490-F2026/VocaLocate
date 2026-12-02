@@ -848,6 +848,25 @@ test("upload size boundaries are checked before reading on picker and drop", asy
   app.close();
 });
 
+test("only WAV, MP3, FLAC, OGG and M4A imitations are accepted, picked or dropped", async () => {
+  const app = await boot({ routes: searchRoute });
+  assert.equal(app.$("#file-in").getAttribute("accept"), ".wav,.mp3,.flac,.ogg,.m4a");
+  await app.w.handleFile(file("in.wav"));
+  await flush();
+  const before = app.ev("S.query.label");
+  for (const name of ["clip.webm", "clip.aiff", "notes.txt", "noext"]) {
+    const f = file(name);
+    await app.w.handleFile(f);
+    assert.equal(f.reads, 0); // rejected before the file is read
+    assert.equal(app.$("#notice").textContent, `"${name}" isn't a supported format. Use a WAV, MP3, FLAC, OGG or M4A file.`);
+    assert.equal(app.ev("S.query.label"), before);
+  }
+  await app.w.handleFile(file("LOUD.FLAC")); // extensions are matched case-insensitively
+  await flush();
+  assert.equal(app.ev("S.query.label"), "LOUD.FLAC");
+  app.close();
+});
+
 test("uploads crop at 20 seconds, show persistent truncation status, and preserve the old take on failure", async () => {
   const options = { decoded: audioBuffer(1, 40, 10) };
   const app = await boot({ routes: searchRoute, options });
@@ -906,7 +925,7 @@ test("the page says what inputs work and how to read the score bars", async () =
   // Imitations: one 20 s limit for recording and files, the 10 s the model matches, and the formats.
   assert.deepEqual([...app.$("#in-guide").children].map((line) => line.textContent), [
     "Longer audio is cut to the first 20 seconds · Upload limit: 25 MB",
-    "Supported formats: WAV, MP3, FLAC, OGG, M4A or anything your browser can play",
+    "Supported formats: WAV, MP3, FLAC, OGG, M4A",
     "Matching uses the first 10 seconds of cleaned audio.",
   ]);
   assert.equal(app.$("#pad-limit").textContent, "Max recording: 20 seconds.");
@@ -942,8 +961,8 @@ test("an empty libraries drawer explains how to add a folder", async () => {
 
 test("an unreadable file shows an error, and a failed example download keeps the query", async () => {
   const app = await boot({ routes: { "GET /api/example/7": { status: 404 } }, options: { decodeFails: true } });
-  await app.w.handleFile(file("bad.txt"));
-  assert.match(app.$("#notice").textContent, /Couldn't read "bad\.txt" as audio\. Try a WAV, MP3, FLAC, OGG or M4A file\./);
+  await app.w.handleFile(file("bad.wav"));
+  assert.match(app.$("#notice").textContent, /Couldn't read "bad\.wav" as audio\. Try a WAV, MP3, FLAC, OGG or M4A file\./);
   await app.w.chooseExample({ id: 7, name: "dog.wav" });
   assert.equal(app.ev("S.query.samples"), null);
   app.set("GET /api/example/7", { status: 200, body: {} });
