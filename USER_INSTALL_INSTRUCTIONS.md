@@ -1,6 +1,6 @@
 # User installation and usage
 
-VocaLocate runs locally from a source checkout. Manual installation is highly recommended; the automated installers are pilots. The final pretrained model files are intended to be distributed together as `VocaLocate-models-v1.zip` through GitHub Releases. The asset’s publication has not yet been verified; use the [synthetic demonstration](#synthetic-demonstration) if it is not available.
+VocaLocate runs locally from a source checkout. Manual installation is highly recommended; the automated installers are pilots. The final pretrained model files are published together as [`VocaLocate-models-v1.zip`](https://github.com/UofT-CSC490-F2026/VocaLocate/releases/download/models-v1/VocaLocate-models-v1.zip) on the [`models-v1` release](https://github.com/UofT-CSC490-F2026/VocaLocate/releases/tag/models-v1); no Modal or AWS access is needed. The [synthetic demonstration](#synthetic-demonstration) works without them.
 
 ## Prerequisites
 
@@ -16,9 +16,9 @@ Use an existing clean checkout if you have one. If `python3` is older than 3.11,
 
 ## Pretrained model files
 
-Download **`VocaLocate-models-v1.zip`** from the [VocaLocate GitHub Releases page](https://github.com/UofT-CSC490-F2026/VocaLocate/releases). The asset is the intended source of the selected application checkpoint and its matching configuration; publication and the final ZIP contents have not yet been verified. If the ZIP is absent, the final-model setup below cannot be completed yet. The [synthetic demonstration](#synthetic-demonstration) does not need it.
+Download **[`VocaLocate-models-v1.zip`](https://github.com/UofT-CSC490-F2026/VocaLocate/releases/download/models-v1/VocaLocate-models-v1.zip)** (18 MB) from the [`models-v1` release](https://github.com/UofT-CSC490-F2026/VocaLocate/releases/tag/models-v1). It holds the selected application checkpoint and its matching configuration. The [synthetic demonstration](#synthetic-demonstration) does not need it.
 
-The intended ZIP structure is:
+The ZIP contains:
 
 ```text
 VocaLocate-models-v1.zip
@@ -30,11 +30,17 @@ VocaLocate-models-v1.zip
     └── README.md
 ```
 
-1. Download the ZIP from the release page and extract it. On macOS, put the extracted `VocaLocate-models` folder in `~/Downloads/`. If your extraction tool creates an extra enclosing folder, move the inner folder containing `shared.pt` to that location. The commands below assume this path.
+1. Download the ZIP from the release page and extract it. Put the extracted `VocaLocate-models` folder in your Downloads folder (`~/Downloads/` on macOS, `$HOME\Downloads\` on Windows). If your extraction tool creates an extra enclosing folder, move the inner folder containing `shared.pt` to that location. The commands below assume this path.
 2. Verify the checkpoint hash before importing the folder:
 
    ```bash
    shasum -a 256 "$HOME/Downloads/VocaLocate-models/shared.pt"
+   ```
+
+   On Windows (PowerShell):
+
+   ```powershell
+   (Get-FileHash "$HOME\Downloads\VocaLocate-models\shared.pt" -Algorithm SHA256).Hash
    ```
 
    It must match the VimSketch shared MobileNetV3 seed-492 checkpoint:
@@ -50,14 +56,14 @@ VocaLocate-models-v1.zip
    vocalocate-demo release "$HOME/Downloads/VocaLocate-models"
    ```
 
-   The command checks files against `manifest.json` when present. Ensure the release includes the manifest; do not edit the model files after verification. Import this extracted folder during onboarding, or provide it to the installer with `--models`.
+   The command checks every file against the bundled `manifest.json` and exits non-zero on a mismatch; do not edit or add files in the folder after verification. Import this extracted folder during onboarding, or provide it to the installer with `--models`.
 
-The intended `fusion.json` sets α to 0.50; `model_card.json` records model provenance. CLAP is a separate pretrained dependency and may download assets on first use. Optional LLM text refinement can send text to an external service depending on configuration; this is distinct from audio upload.
+`fusion.json` sets α to 0.50 and is bound to this `shared.pt` by hash, so it is rejected next to any other checkpoint; `model_card.json` records model provenance. CLAP is a separate pretrained dependency and may download assets on first use. Optional LLM text refinement can send text to an external service depending on configuration; this is distinct from audio upload.
 
 <details>
 <summary>Maintainer: prepare a candidate model bundle</summary>
 
-For release preparation only, with an authorized Modal CLI and project environment, retrieve the checkpoint to a new folder, verify its hash, then generate and verify a manifest. These commands have not been verified against the remote artifact. Check redistribution permissions, add a package README, and publish the completed folder as `VocaLocate-models-v1.zip` on GitHub Releases. Do not commit the weights to Git by default. Users obtain the completed ZIP from the release page and do not need Modal access.
+For release preparation only, with an authorized Modal CLI and project environment, retrieve the checkpoint to a new folder, verify its hash, then generate and verify a manifest. The published `models-v1` bundle was made this way (with `fusion.json` written by `release.write_fusion`, which binds the checkpoint hash, before the manifest) plus a package README. Redistribution: the training data, VimSketch, is CC BY 4.0 and the EfficientAT initialisation is MIT; both are credited in the bundle README. Do not commit the weights to Git by default. Users obtain the completed ZIP from the release page and do not need Modal access.
 
 ```bash
 MODEL_DIR="$HOME/Downloads/VocaLocate-models"
@@ -93,7 +99,18 @@ On first launch, import the model folder and add a local sound folder. For isola
 
 ### Windows
 
-Manual installation from source is available in principle. Windows-specific environment, activation, dependency and launch commands still need to be supplied and tested by Tanay.
+Run in **PowerShell** from the repository root. Use the `py` launcher to pick Python 3.11+ explicitly, because `python` on the PATH may be an older version. First download, extract and check the hash of the [release ZIP](#pretrained-model-files):
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ./pipeline -e "./demo[text]"
+vocalocate-demo release "$HOME\Downloads\VocaLocate-models"
+vocalocate
+```
+
+If activation is blocked, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in the same window first. In a new terminal, activate the environment again before running `vocalocate`. On first launch, click **Import models…**, choose the extracted `VocaLocate-models` folder, then add a local sound folder. For isolated development state, use `vocalocate --home "$HOME\.vocalocate-dev"`. Verified on Windows 11 with Python 3.12 from a fresh clone (CPU PyTorch).
 
 ## Approach 2: automated installation (pilot)
 
@@ -110,17 +127,26 @@ Omit `--models` to import later. Without `--wheels`, the installer builds wheels
 
 ### Windows
 
-The pilot [PowerShell script](demo/scripts/install_windows.ps1) requires `-Wheels` pointing to a directory containing both project wheels; it also accepts `-Models`, `-Python` and `-Autostart`. Its full prerequisites and real-device behavior still need Windows verification by Tanay.
+The pilot [PowerShell script](demo/scripts/install_windows.ps1) installs from prebuilt wheels into `%LOCALAPPDATA%\VocaLocate\venv` and adds a Start-menu shortcut. It does not build the wheels itself, so build both first. From the repository root in PowerShell, after downloading and checking the [release ZIP](#pretrained-model-files):
+
+```powershell
+py -3.12 -m pip wheel --no-deps ./pipeline ./demo -w wheels
+powershell -ExecutionPolicy Bypass -File demo\scripts\install_windows.ps1 -Wheels wheels -Python (py -3.12 -c "import sys; print(sys.executable)") -Models "$HOME\Downloads\VocaLocate-models"
+```
+
+Then start **VocaLocate** from the Start menu. Pass `-Python` because the script otherwise uses whichever `python` is first on the PATH. Omit `-Models` to import later; `-Autostart` starts the backend at sign-in. The script uses `--system-site-packages`, so PyTorch is reused from that Python if already installed and downloaded otherwise.
 
 ## First search
 
 1. Import the verified model folder unless the installer already imported it. Add a local SFX folder and wait for indexing; text embeddings can warm in the background.
-2. For a small example, the repository contains `a5/a5-part-5-clap-cache-bug/sample-ref-sfx-and-vocal-im/reference-sfx/` and a church-bell imitation in the sibling `vocal-imitation/` folder. These samples were also used in the A5 CLAP cache bug demonstration, which explains their location. Confirm sample permissions before redistributing them. On macOS, reveal them with:
+2. For a small example, the repository contains `a5/a5-part-5-clap-cache-bug/sample-ref-sfx-and-vocal-im/reference-sfx/` and a church-bell imitation in the sibling `vocal-imitation/` folder. These samples were also used in the A5 CLAP cache bug demonstration, which explains their location. They come from the Vocal Imitation Set (Kim et al., CC BY 4.0, https://zenodo.org/records/1340763), whose reference sounds are from Freesound. On macOS, reveal them with:
 
    ```bash
    SAMPLES="$PWD/a5/a5-part-5-clap-cache-bug/sample-ref-sfx-and-vocal-im"
    open "$SAMPLES"
    ```
+
+   On Windows: `explorer a5\a5-part-5-clap-cache-bug\sample-ref-sfx-and-vocal-im`.
 
 3. Add `reference-sfx` as a library, then upload the church-bell imitation. Optionally add `church bell` as a text hint. Preview results; no particular rank is guaranteed. Try the text-only field independently.
 
@@ -129,7 +155,8 @@ Press Space to start and stop recording, or use **Load an audio file** or drop a
 ## Troubleshooting
 
 - On macOS check `tail -f "$HOME/Library/Application Support/VocaLocate/logs/server.log"`. With `--home "$HOME/.vocalocate-dev"`, use `tail -f "$HOME/.vocalocate-dev/logs/server.log"` instead. Ctrl+C stops `tail`, not indexing.
-- If recording fails, check System Settings → Privacy & Security → Microphone and the system default input; permission may be attributed to Chrome or Edge. Uploading audio does not require microphone permission.
+- On Windows check `Get-Content "$env:LOCALAPPDATA\VocaLocate\logs\server.log" -Wait -Tail 80` (with `--home`, use that folder's `logs\server.log`).
+- If recording fails, check System Settings → Privacy & Security → Microphone and the system default input; permission may be attributed to Chrome or Edge. On Windows, check Settings → Privacy & security → Microphone and allow desktop apps and the browser. Uploading audio does not require microphone permission.
 - Allow time for model loading and full indexing. Preprocessing completion alone does not mean embeddings are complete. Start with a small folder.
 - A separate checkout does not isolate the running server or saved data. Use `--home` or the isolated test below to investigate stale state.
 

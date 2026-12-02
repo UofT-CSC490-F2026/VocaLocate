@@ -28,8 +28,8 @@ See the **[user installation instructions](USER_INSTALL_INSTRUCTIONS.md)** for p
 
 | Method | macOS | Windows |
 | --- | --- | --- |
-| Manual (highly recommended) | Source setup documented | Source setup available; Windows commands and validation pending Tanay |
-| Automated (pilot) | Local app launcher script | Wheel installer script; Windows verification pending |
+| Manual (highly recommended) | Source setup documented | Source setup documented; verified on Windows 11 (Python 3.12) |
+| Automated (pilot) | Local app launcher script | Wheel installer script with Start-menu shortcut (pilot; manual setup is the verified path) |
 
 Get the selected model files from **`VocaLocate-models-v1.zip`** on the [GitHub Releases page](https://github.com/UofT-CSC490-F2026/VocaLocate/releases). Extract the ZIP and import its `VocaLocate-models` folder; see the [model download and verification steps](USER_INSTALL_INSTRUCTIONS.md#pretrained-model-files). Publication of the asset has not yet been verified. A standalone downloadable application binary has not been verified as published. The [sample search](USER_INSTALL_INSTRUCTIONS.md#first-search) uses the same audio folder as the A5 CLAP cache bug demonstration.
 
