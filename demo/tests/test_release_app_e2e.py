@@ -183,7 +183,6 @@ def test_import_a_release_folder_index_and_search_by_voice(tmp_path, backend):
     status, res = _call(base, "/api/search", {"library": "My Sounds", "audio": wav, "k": 3})
     assert status == 200, res
     assert res["model"] == "shared" and len(res["results"]) == 3
-    print("SCORES", [(Path(h["path"]).name, h["score"]) for h in res["results"]])
     assert Path(res["results"][0]["path"]).resolve() == target.resolve()
     assert _wait(lambda: all(i.clap is not None for i in state.libraries["My Sounds"].indexes.values()))
     status, res = _call(base, "/api/search", {"library": "My Sounds", "audio": wav, "text": "a short beep", "k": 3})
