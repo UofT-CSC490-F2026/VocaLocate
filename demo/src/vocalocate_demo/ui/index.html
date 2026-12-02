@@ -63,7 +63,7 @@
 
     <main class="deck" id="main">
       <section class="console" aria-label="Your imitation">
-        <button type="button" class="pad" id="pad" aria-pressed="false" aria-describedby="pad-hint">
+        <button type="button" class="pad" id="pad" aria-pressed="false" aria-describedby="pad-hint in-guide">
           <canvas id="scope" aria-hidden="true"></canvas>
           <span class="pad-time" id="pad-time" aria-hidden="true"></span>
           <span class="pad-label">
@@ -85,7 +85,7 @@
 
         <div class="field hint">
           <label for="hint">Hint <span class="dim">optional, re-ranks as you type</span></label>
-          <input id="hint" type="text" autocomplete="off" spellcheck="false" placeholder="metallic, distant, short…">
+          <input id="hint" type="text" autocomplete="off" spellcheck="false" title="A few words work best. Long text is cut off." placeholder="metallic, distant, short…">
           <div id="chips" class="chips" aria-label="Hint suggestions"></div>
           <p id="hint-rewrite" class="note" hidden></p>
           <p id="hint-note" class="note" hidden></p>
@@ -97,6 +97,7 @@
           </label>
           <input id="file-in" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.webm,.aif,.aiff" class="sr-only">
           <span class="note">or drop one on the window</span>
+          <p class="note in-guide" id="in-guide">Up to 20 s; the first 10 s of sound are used for matching. Files: WAV, MP3, FLAC, OGG, M4A or anything your browser can play.</p>
         </div>
 
         <details id="examples" class="examples" hidden>
@@ -108,7 +109,7 @@
       <section class="results" aria-labelledby="r-title">
         <div class="field tsearch" id="tsearch" role="search">
           <label for="tq">Describe the sound <span class="dim">no recording needed; Enter refines it with an LLM rewrite</span></label>
-          <input id="tq" type="text" autocomplete="off" spellcheck="false" aria-describedby="t-note" placeholder="the whoosh when a sword swings past, no music">
+          <input id="tq" type="text" autocomplete="off" spellcheck="false" aria-describedby="t-note" title="A short description works best. Long text is cut off." placeholder="the whoosh when a sword swings past, no music">
           <p id="t-note" class="note" hidden></p>
           <p id="t-err" class="error" role="alert" hidden></p>
           <div id="t-plan" class="t-plan" hidden></div>
@@ -118,6 +119,7 @@
           <p id="r-sum" class="r-sum"></p>
           <span id="r-busy" class="busy" hidden><i></i>Searching</span>
         </div>
+        <p id="r-legend" class="note r-legend">Bars are relative to these results: the longest bar is the closest match here, not a perfect one. Hover a score for its parts.</p>
         <div id="r-empty" class="r-empty"></div>
         <ol id="r-list" class="r-list" aria-label="Matching sounds"></ol>
       </section>
@@ -132,6 +134,7 @@
       </button>
     </div>
     <p class="note">Search runs on the library you select. Files are read in place; new and changed files are picked up on rescan.</p>
+    <p class="note" id="lib-guide">Indexes WAV, FLAC, AIFF, OGG and MP3 files; other files are skipped, as are silent, unreadable or very short (under 0.1 s) ones. Longer sounds are kept but cut to 20 s, and matching uses their first 10 s.</p>
     <ul id="libs" class="libs"></ul>
     <div class="drawer-foot">
       <button type="button" class="btn primary" id="add-folder">

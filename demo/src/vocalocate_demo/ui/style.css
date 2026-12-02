@@ -272,6 +272,7 @@ input[type="text"]:disabled { opacity: 0.5; cursor: not-allowed; }
 .chip::after { content: ""; position: absolute; inset: -6px -2px; }
 
 .sources { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.in-guide { flex-basis: 100%; color: var(--ink-faint); }
 
 .examples { border-top: 1px solid var(--rule-soft); padding-top: 8px; }
 .examples summary {
@@ -366,6 +367,8 @@ input[type="text"]:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 @keyframes playhead { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .r-foot { padding: 14px 0; color: var(--ink-faint); font-size: var(--t-sm); }
+.r-legend { color: var(--ink-faint); margin: 8px 0 0; }
+.results:not(:has(.r-list .row)) .r-legend { display: none; }
 
 /* ---------------------------------------------------------------- drawer + popover */
 .drawer {

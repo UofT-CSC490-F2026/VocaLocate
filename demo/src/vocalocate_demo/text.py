@@ -81,7 +81,12 @@ class ClapScorer:
         out = []
         with self.torch.no_grad():
             for i in range(0, len(texts), self.batch_size):
-                tok = self.tokenizer(texts[i : i + self.batch_size], padding=True, return_tensors="pt").to(self.device)
+                # Truncate to the text encoder's limit (512 tokens for LAION CLAP's RoBERTa): a very long hint
+                # would otherwise overflow the position embeddings and raise instead of scoring its start.
+                tok = self.tokenizer(
+                    texts[i : i + self.batch_size], padding=True, truncation=True,
+                    max_length=self.tokenizer.model_max_length, return_tensors="pt",
+                ).to(self.device)
                 out.append(_features(self.model.get_text_features(**tok)))
         return _normalize(np.concatenate(out)) if out else np.zeros((0, 512), np.float32)
 
