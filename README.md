@@ -10,15 +10,26 @@ imitating it with their voice ("pshhh", "bonk"), optionally adding a short text 
 the search model, the AWS infrastructure that runs it, and the model experiments and local search
 app built on top.
 
+## Non-functional requirements
+
+| Requirement | Target | How it is met or checked |
+| --- | --- | --- |
+| Privacy | Audio never leaves the device | The app indexes the user's folders and embeds voice queries locally; its server listens on `127.0.0.1` by default. AWS holds only public research datasets and trained models |
+| Latency | Warm voice search p95 under 150 ms on a laptop CPU | A target. Search is brute-force cosine over cached embeddings, with no index service. Measured on a separate branch |
+| Cost | AWS under $50/month; about $25 per training sweep | An AWS Budgets alert fires at 80% of actual and 100% of forecast spend ([`infra/bootstrap/main.tf`](infra/bootstrap/main.tf)). GPU training runs on Modal |
+| Reproducibility | Any result can be rerun from the repo | Seeded splits and training (3 seeds per reported number), a config fingerprint in `pipeline_runs`, and results tables in [`demo/README.md`](demo/README.md) |
+| Model quality | No model reaches the app below the bar | `vocalocate-promote` requires QVIM DEV MRR of at least 0.273, and no drop of 0.01 or more from the promoted model. It writes a `model_card.json` ([`demo/results/promotion/`](demo/results/promotion)) |
+| Reliability / DR | Prod can be destroyed and rebuilt | Data is replicated to a backup stack in another region, and the infrastructure is rebuilt from Terraform. The drill is in [`infra/disaster-recovery.md`](infra/disaster-recovery.md) |
+
 ## Code coverage
 
 <!-- coverage:start -->
 | Python source | Lines | Line coverage | Branches | Branch coverage |
 | --- | ---: | ---: | ---: | ---: |
 | Pipeline | 1444/1444 | 100.00% | 382/382 | 100.00% |
-| Demo | 3202/3202 | 100.00% | 962/962 | 100.00% |
+| Demo | 3914/3914 | 100.00% | 1238/1238 | 100.00% |
 | Modal training | 84/84 | 100.00% | 22/22 | 100.00% |
-| **Combined** | 4730/4730 | **100.00%** | 1366/1366 | **100.00%** |
+| **Combined** | 5442/5442 | **100.00%** | 1642/1642 | **100.00%** |
 | Search UI (JavaScript) | 1419/1422 | 99.79% | 974/1016 | 95.87% |
 
 Scope: first-party VocaLocate Python code, plus the search UI's JavaScript on its own row (app.js, measured with c8 under jsdom; not part of the combined total or the gate). Terraform is checked separately by the infra workflow. Vendored EfficientAT and the A3/A4 Nanochat experiments are excluded.
@@ -115,6 +126,7 @@ IDs) lives in `IngestBuilder` in [`ingest/__init__.py`](pipeline/vocalocate_pipe
 | `vocal_imitation_set.py` (`vis`) | Vocal Imitation Set v1.1 | Main training set: imitation and reference pairs, distractors, text hints |
 | `esc50_voice.py` | ESC-50-Voice (+ the ESC-50 clips it imitates) | Imitation pairs from 8 imitators for 1,240 ESC-50 clips; splits shared with VIS for the same Freesound upload |
 | `vimsketch.py` | VimSketch (+ VocalSketch excluded takes) | Broader training set; what the QVIM baseline trained on |
+| `fine_grained_vis.py` (`fgvis`) | Fine-grained Vocal Imitation Set v1.0 | Same-class negatives: imitations of 108 other recordings of 12 VIS classes (train only) |
 | `qvim_dev.py`, `qvim_eval.py` | QVIM challenge DEV and EVAL | Held-out benchmark (always the test split) |
 | `captdure.py` | CAPTDURE | Captions to test the CLAP text branch (always the test split) |
 | `esc50.py` | ESC-50 | Fast smoke test of the whole pipeline |
@@ -138,7 +150,7 @@ One line per file. Paths are relative to the folder in each heading.
 | `flow_functions/pairs.py` | Links each clean imitation to the clean reference sound it imitates (the `pairs` table) |
 | `ingest/__init__.py` | Shared ingest code (`RawFile`, `IngestBuilder`, `read_table`) and the source registry |
 | `ingest/<dataset>.py` | One reader per dataset (see the table above) |
-| `schemas.py` | Columns, types and allowed values of all 17 lake tables; every write is checked against them |
+| `schemas.py` | Columns, types and allowed values of all 14 lake tables (`TABLES`); every write is checked against them |
 | `lake.py` | Where each table and file goes in bronze/silver/gold, and crash-safe Parquet writes |
 | `warehouse.py` | Rebuilds the DuckDB warehouse from the lake and defines its 16 SQL views |
 | `sync.py` | Copies lake files between a local folder and S3, never overwriting a newer file |
@@ -203,6 +215,8 @@ One line per file. Paths are relative to the folder in each heading.
 | `src/vocalocate_demo/synth.py` | A synthetic sound set with imitations, so the demo runs offline |
 | `src/vocalocate_demo/search.py`, `app.py`, `ui/` | Indexes your folders and serves the local search app; `desktop.py` is the `vocalocate` launcher (data dir, single instance, autostart) |
 | `src/vocalocate_demo/report.py`, `summarize.py` | Write results as markdown and average them over seeds |
+| `src/vocalocate_demo/stats.py` | Error bars: paired bootstrap confidence intervals over per-query ranks (`compare`, `significance-report`) |
+| `results/qvim/` | Committed QVIM DEV/EVAL result tables, per-query ranks and the commands that regenerate them |
 | `modal/recipe_app.py` | Runs every training in its own Modal GPU container, reading from and writing to S3 |
 | `configs/demo.toml`, `configs/vimsketch.toml` | Settings for the synthetic demo and the VimSketch replication |
 | `tests/` | Mining, fusion, metrics, the recipe, the app and the full demo end to end |
