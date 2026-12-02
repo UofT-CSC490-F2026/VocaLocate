@@ -134,7 +134,7 @@ py -3.12 -m pip wheel --no-deps ./pipeline ./demo -w wheels
 powershell -ExecutionPolicy Bypass -File demo\scripts\install_windows.ps1 -Wheels wheels -Python (py -3.12 -c "import sys; print(sys.executable)") -Models "$HOME\Downloads\VocaLocate-models"
 ```
 
-Then start **VocaLocate** from the Start menu. Pass `-Python` because the script otherwise uses whichever `python` is first on the PATH. Omit `-Models` to import later; `-Autostart` starts the backend at sign-in. The script uses `--system-site-packages`, so PyTorch is reused from that Python if already installed and downloaded otherwise.
+Then start **VocaLocate** from the Start menu. Without `-Python` the script uses `python` from the PATH if it is 3.11 or newer, else `py -3`. Before writing anything it stops with a clear error if either wheel is missing or that Python is older than 3.11, and it also stops if creating the venv or a pip install fails. Omit `-Models` to import later; `-Autostart` starts the backend at sign-in. The script uses `--system-site-packages`, so PyTorch is reused from that Python if already installed and downloaded otherwise.
 
 ## First search
 
