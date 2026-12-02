@@ -51,7 +51,7 @@ folder). Details are in [`demo/README.md`](demo/README.md#the-app).
 | Demo | 6161/6161 | 100.00% | 1962/1962 | 100.00% |
 | Modal training | 179/179 | 100.00% | 40/40 | 100.00% |
 | **Combined** | 7784/7784 | **100.00%** | 2384/2384 | **100.00%** |
-| Search UI (JavaScript) | 1675/1675 | 100.00% | 1172/1205 | 97.26% |
+| Search UI (JavaScript) | 1674/1674 | 100.00% | 1172/1205 | 97.26% |
 
 Scope: first-party VocaLocate Python code, plus the search UI's JavaScript on its own row (app.js, measured with c8 under jsdom; not part of the combined total or the gate). Terraform is checked separately by the infra workflow. Vendored EfficientAT and the A3/A4 Nanochat experiments are excluded.
 <!-- coverage:end -->
