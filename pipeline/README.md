@@ -162,3 +162,65 @@ indexing, and a parity test against the torchaudio feature code.
 Hard-negative mining and encoder embeddings now have tables here
 (`hard_negatives`, `embeddings`, plus `sfx_metadata` and the `sfx_meta`
 ingester); the code that fills them is in [`../demo`](../demo).
+
+## Source file guide
+
+Paths in this guide are relative to the repository root.
+
+### `pipeline/vocalocate_pipeline/` (the pipeline code)
+
+| File | What it does |
+| --- | --- |
+| `cli.py` | The `vocalocate-pipeline` command: `ingest-dataset`, `index-library`, `load-warehouse`, `report`, `sync`, `remote` |
+| `config.py` | Every tunable setting (sample rate, thresholds, FFT size, split seed) and the config fingerprint stored with each result |
+| `flows.py` | The main pipeline: `run_dataset_flow` and `run_library_flow` run ingest, clean, transform and load, skipping clips already done |
+| `flow_functions/audio.py` | Cleans one clip: decode, mono, 32 kHz, trim silence, loudness; rejects or flags bad clips; SHA-256 file hashing |
+| `flow_functions/features.py` | Log-mel spectrogram and 256-value summary vector, matching the QVIM baseline |
+| `flow_functions/splits.py` | Assigns train/val/test by a seeded hash of each reference sound; benchmarks always go to test |
+| `flow_functions/pairs.py` | Links each clean imitation to the clean reference sound it imitates (the `pairs` table) |
+| `ingest/__init__.py` | Shared ingest code (`RawFile`, `IngestBuilder`, `read_table`) and the source registry |
+| `ingest/<dataset>.py` | One reader per dataset (see the table above) |
+| `schemas.py` | Columns, types and allowed values of all 14 lake tables (`TABLES`); every write is checked against them |
+| `lake.py` | Where each table and file goes in bronze/silver/gold, and crash-safe Parquet writes |
+| `warehouse.py` | Rebuilds the DuckDB warehouse from the lake and defines its 16 SQL views |
+| `sync.py` | Copies lake files between a local folder and S3, never overwriting a newer file |
+| `remote.py` | What the AWS tasks run: pull the lake from S3, run a flow, push back only this run's outputs |
+
+### `pipeline/` (everything around the code)
+
+| File | What it does |
+| --- | --- |
+| `pyproject.toml` | Package metadata, dependencies and the `vocalocate-pipeline` command |
+| `Dockerfile`, `.dockerignore` | The container image the AWS Fargate tasks run |
+| `configs/default.toml` | Default settings for local runs |
+| `configs/dev.toml`, `configs/prod.toml` | Settings for the AWS environments; only the lake path and worker count differ |
+| `docs/diagrams/*.dot`, `*.png` | Graphviz sources and images: pipeline architecture, AWS deployment, library flow |
+| `tests/conftest.py` | Builds small fake datasets laid out like the real ones, so tests run offline |
+| `tests/test_audio_features.py` | Cleaning rules (resample, trim, silence, clipping, truncation) and log-mel features |
+| `tests/test_core.py` | Config loading, environment configs matching, fingerprint, schema checks |
+| `tests/test_ingest.py` | ESC-50, VimSketch and QVIM ingesters read their layouts correctly |
+| `tests/test_vocal_imitation_set.py`, `test_captdure.py`, `test_sfx_meta.py`, `test_esc50_voice.py` | The VIS, CAPTDURE, generic metadata and ESC-50-Voice ingesters and their flows |
+| `tests/test_splits.py` | Splits are deterministic, grouped by sound, and benchmarks stay in test |
+| `tests/test_flows.py` | Whole dataset and library flows: caching, duplicates, pairs, team triples, held-out sets |
+| `tests/test_part_one_views.py` | The warehouse views that return each A2 Part One schema |
+| `tests/test_sync.py`, `test_sync_s3.py` | S3 sync and the remote flow, against local folders and a local S3 server |
+| `README.md` | Pipeline details: layers, tables, views, commands |
+
+### The ingesters
+
+Every dataset has its own way of saying which file is which, so each gets a small module in
+[`pipeline/vocalocate_pipeline/ingest/`](vocalocate_pipeline/ingest) that only parses that
+layout. The shared work (reading index files, recording files, missing files, query and caption
+IDs) lives in `IngestBuilder` in [`ingest/__init__.py`](vocalocate_pipeline/ingest/__init__.py).
+
+| Module | Dataset | Used for |
+| --- | --- | --- |
+| `vocal_imitation_set.py` (`vis`) | Vocal Imitation Set v1.1 | Main training set: imitation and reference pairs, distractors, text hints |
+| `esc50_voice.py` | ESC-50-Voice (+ the ESC-50 clips it imitates) | Imitation pairs from 8 imitators for 1,240 ESC-50 clips; splits shared with VIS for the same Freesound upload |
+| `vimsketch.py` | VimSketch (+ VocalSketch excluded takes) | Broader training set; what the QVIM baseline trained on |
+| `fine_grained_vis.py` (`fgvis`) | Fine-grained Vocal Imitation Set v1.0 | Same-class negatives: imitations of 108 other recordings of 12 VIS classes (train only) |
+| `qvim_dev.py`, `qvim_eval.py` | QVIM challenge DEV and EVAL | Held-out benchmark (always the test split) |
+| `captdure.py` | CAPTDURE | Captions to test the CLAP text branch (always the test split) |
+| `esc50.py` | ESC-50 | Fast smoke test of the whole pipeline |
+| `team.py` | Our own recordings (`recordings.csv`) | Voice + text + target queries for tuning the fusion weight |
+| `sfx_meta.py` | Any set with a `metadata.csv` | The generic path; VIS and VimSketch convert to its rows |
