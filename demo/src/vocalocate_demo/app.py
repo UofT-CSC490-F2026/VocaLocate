@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 
@@ -64,6 +64,10 @@ log = logging.getLogger(__name__)
 # it in the background (AppState._boot); request threads that need it meanwhile get a 503.
 _engine_lock = threading.Lock()
 _engine_loaded = threading.Event()
+
+
+class StaleResult(Exception):
+    """A result names a file the library's current index no longer holds (served as HTTP 409)."""
 
 
 class WarmingUp(Exception):
@@ -1045,14 +1049,29 @@ class AppState:
             out["note"] = note
         return out
 
-    def library_file(self, library: str, i: int) -> Path:
+    def library_file(self, library: str, i: int, path: str | None = None) -> Path:
+        """The library file a search result names. Only files the library index knows about are served.
+
+        Every model's index of a library comes from the same ORDER BY path query, so ids agree across
+        models, and a progressive partial is a prefix of that order. A rescan can reorder the index,
+        though, so a result from an earlier search may carry an id that now names another file: when
+        the result's `path` is given it must match. A moved id is found again by its path; a path the
+        index no longer holds (or never held) raises StaleResult rather than serving another file.
+        """
         lib = self.libraries.get(library)
         idx = next(iter(lib.indexes.values()), None) if lib else None
-        if idx is None or not 0 <= i < len(idx.paths):
+        if idx is None:
             raise KeyError("unknown file")
-        # Every model's index of a library comes from the same ORDER BY path query, so ids agree
-        # across models. Only files the library index knows about are ever served.
-        return Path(idx.paths[i])
+        if path is None:  # older callers: the id alone
+            if not 0 <= i < len(idx.paths):
+                raise KeyError("unknown file")
+            return Path(idx.paths[i])
+        if 0 <= i < len(idx.paths) and idx.paths[i] == path:
+            return Path(idx.paths[i])
+        try:
+            return Path(idx.paths[idx.paths.index(path)])
+        except ValueError:
+            raise StaleResult("This result is out of date. Search again.") from None
 
     def needs(self) -> list[str]:
         out = []
@@ -1274,11 +1293,14 @@ def make_handler(state: AppState):
                     lib = state.libraries.get(parts[2])
                     return self._json(lib.public()) if lib else self._error(404, "unknown library")
                 if parts[:2] == ["api", "audio"] and len(parts) == 4:
-                    return self._file(state.library_file(parts[2], int(parts[3])))
+                    path = parse_qs(url.query).get("path", [None])[0]
+                    return self._file(state.library_file(parts[2], int(parts[3]), path))
                 if parts[:2] == ["api", "example"] and len(parts) == 3:
                     ex = next((e for e in state.examples if e["id"] == int(parts[2])), None)
                     return self._file(Path(ex["path"])) if ex else self._error(404, "unknown example")
                 return self._error(404, "not found")
+            except StaleResult as exc:
+                return self._error(409, str(exc))
             except (KeyError, ValueError) as exc:
                 return self._error(404, str(exc))
 
@@ -1358,12 +1380,15 @@ def make_handler(state: AppState):
                     state.restart_server()
                     return None
                 if url.path == "/api/reveal":
-                    path = state.library_file(str(body.get("library") or ""), int(body.get("id")))
+                    path = state.library_file(str(body.get("library") or ""), int(body.get("id")),
+                                              body.get("path"))
                     state.reveal_file(path)
                     return self._json({"path": str(path)})
                 return self._error(404, "not found")
             except WarmingUp as exc:
                 return self._error(503, str(exc))
+            except StaleResult as exc:
+                return self._error(409, str(exc))
             except KeyError as exc:
                 return self._error(400 if url.path != "/api/reveal" else 404, str(exc).strip("'\""))
             except (ValueError, TypeError) as exc:
