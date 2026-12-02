@@ -931,7 +931,13 @@ vocalocate-promote runs_vim/models/vimsketch/recipe-492/shared.pt --lake runs_vi
 
 `--alpha-source <source with text hints>` tunes α on that source's validation split. Without it, or
 when the source has no hints (VimSketch and QVIM have none), α = 0.5 is written explicitly with the
-reason. The run for the shipped model is in [`results/promotion/`](results/promotion/).
+reason. The run for the shipped model is in [`results/promotion/`](results/promotion/). Its
+`model_card.json` is the gate's record and keeps that reason. Its `fusion.json` was updated after
+the run. It is bound to the promoted `shared.pt` (seed 492) by hash and names
+`laion/clap-htsat-unfused`. Its note now cites the
+[QVIM calibration](results/fusion_calibration_qvim/README.md). That calibration tuned α on QVIM DEV
+with text hints. On EVAL, α = 0.5 scored within 0.01 MRR of the DEV-chosen α for every hint except
+`acoustic`.
 
 ## Same-class negatives: the Fine-grained Vocal Imitation Set
 

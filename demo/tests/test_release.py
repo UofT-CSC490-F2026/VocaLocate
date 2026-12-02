@@ -103,6 +103,14 @@ def test_fusion_is_bound_to_the_checkpoints_it_was_tuned_on(tmp_path):
     assert release.describe(b, APP_MODELS)["fusion"]["bound"] is False
 
 
+def test_the_promoted_fusion_json_is_bound_to_the_promoted_checkpoint():
+    promotion = Path(__file__).resolve().parents[1] / "results" / "promotion"
+    f = release.read_fusion(promotion / "fusion.json")  # its extra "notes" key is ignored
+    card = json.loads((promotion / "model_card.json").read_text(encoding="utf-8"))
+    assert f["checkpoints"] == {card["name"]: card["checkpoint"]["sha256"]}
+    assert f["alpha"] == {card["name"]: card["fusion"]["alpha"]} and f["clap"] == "laion/clap-htsat-unfused"
+
+
 @pytest.mark.parametrize("content, match", [
     ("{nope", "not a fusion config"),
     ('{"clap": "x"}', "not a fusion config"),
