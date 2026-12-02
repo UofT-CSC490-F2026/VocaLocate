@@ -115,7 +115,7 @@ The pilot [PowerShell script](demo/scripts/install_windows.ps1) requires `-Wheel
 ## First search
 
 1. Import the verified model folder unless the installer already imported it. Add a local SFX folder and wait for indexing; text embeddings can warm in the background.
-2. For a small example, the repository contains `a5/a5-part-5-clap-cache-bug/sample-ref-sfx-and-vocal-im/reference-sfx/` and a church-bell imitation in the sibling `vocal-imitation/` folder. Confirm sample permissions before redistributing them. On macOS, reveal them with:
+2. For a small example, the repository contains `a5/a5-part-5-clap-cache-bug/sample-ref-sfx-and-vocal-im/reference-sfx/` and a church-bell imitation in the sibling `vocal-imitation/` folder. These samples were also used in the A5 CLAP cache bug demonstration, which explains their location. Confirm sample permissions before redistributing them. On macOS, reveal them with:
 
    ```bash
    SAMPLES="$PWD/a5/a5-part-5-clap-cache-bug/sample-ref-sfx-and-vocal-im"
