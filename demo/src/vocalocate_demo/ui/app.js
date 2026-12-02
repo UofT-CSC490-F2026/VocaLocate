@@ -259,7 +259,9 @@ function partialText(l) {
   const s = l.searchable;
   return s ? `Searching ${num(s.clips)} of ${plural(s.total, "clip")} — indexing continues.` : null;
 }
-function audioUrl(lib, id) { return `/api/audio/${encodeURIComponent(lib)}/${id}`; }
+// A result's id is its position in the library index, which a rescan can reorder: the path makes the
+// engine open the clip this result showed, or answer 409 if the index no longer holds it (#88).
+function audioUrl(lib, h) { return `/api/audio/${encodeURIComponent(lib)}/${h.id}?path=${encodeURIComponent(h.path)}`; }
 
 // ---------------------------------------------------------------- top-level render
 function render() {
@@ -737,7 +739,10 @@ function play(key, url, { toggle = true, max = 0 } = {}) {
   if (!S.player) {
     S.player = new Audio();
     S.player.addEventListener("ended", () => stopPlayback());
-    S.player.addEventListener("error", () => { if (S.playing && S.player.getAttribute("src")) { announce("Couldn't play this file."); stopPlayback(); } });
+    S.player.addEventListener("error", () => {
+      const src = S.player.getAttribute("src");
+      if (S.playing && src) { stopPlayback(); playFailed(src); }
+    });
   }
   const tok = S.playTok;
   S.player.src = url;
@@ -745,6 +750,14 @@ function play(key, url, { toggle = true, max = 0 } = {}) {
   S.player.play().catch(() => { if (tok === S.playTok) { announce("Playback was blocked or failed."); stopPlayback(); } });
   if (max) S.playTimer = setTimeout(() => { if (tok === S.playTok) stopPlayback(); }, max * 1000);
   syncPlay();
+}
+// The audio element hides the HTTP status: ask the engine why a result preview failed, so an
+// out-of-date result (409 after a rescan) says to search again instead of playing another clip.
+async function playFailed(url) {
+  if (url.startsWith("/api/audio/")) {
+    try { await api(url); } catch (e) { if (e.status === 409) return showNotice(e.message); }
+  }
+  announce("Couldn't play this file.");
 }
 function syncPlay() {
   document.querySelectorAll("[data-play]").forEach((b) => {
@@ -1269,7 +1282,7 @@ function renderResults() {
   syncPlay();
 }
 function resultRow(h, i, library, rel) {
-  const url = audioUrl(library, h.id);
+  const url = audioUrl(library, h);
   const abs = new URL(url, location.href).href;
   const key = "r" + h.id;
   const SEGS = 14;
@@ -1349,11 +1362,11 @@ function syncSel(focus) {
 }
 function previewSel() {
   const h = S.results && S.results.results[S.sel];
-  if (h) play("r" + h.id, audioUrl(S.results.library, h.id), { toggle: false, max: PREVIEW_SEC });
+  if (h) play("r" + h.id, audioUrl(S.results.library, h), { toggle: false, max: PREVIEW_SEC });
 }
 async function reveal(h) {
   try {
-    await api("/api/reveal", { body: { library: S.results.library, id: h.id } });
+    await api("/api/reveal", { body: { library: S.results.library, id: h.id, path: h.path } });
   } catch (e) {
     if (e.missing) {
       S.missing.add("reveal");

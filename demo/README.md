@@ -76,6 +76,16 @@ On Windows, `scripts/install_windows.ps1 -Wheels <dir> [-Models <dir>] [-Autosta
 the two wheels (`pip wheel --no-deps -w dist ../pipeline .`) into `%LOCALAPPDATA%\VocaLocate\venv`,
 optionally imports trained models, and adds a Start-menu shortcut.
 
+On macOS, `bash scripts/install_macos.sh [--wheels <dir>] [--models <dir>] [--autostart]` does the same
+into `~/Library/Application Support/VocaLocate/venv` and adds `VocaLocate.app` to `~/Applications`
+(Launchpad, Spotlight). Without `--wheels` it builds them from this checkout. It needs Python 3.11+
+(python.org or `brew install python@3.12`; macOS's own `python3` is too old). `--autostart` adds a
+LaunchAgent that starts the server at login; delete `~/Library/LaunchAgents/org.vocalocate.server.plist`
+to turn it off.
+
+Both installers set up the app, not Python: the user still needs a Python 3.11+ and the first install
+downloads PyTorch.
+
 `vocalocate` starts the background server if it is not already running (one instance per data
 dir), waits for it, and opens its own window (Edge or Chrome in app mode, else your default
 browser). `vocalocate --background` starts the server without a window; `vocalocate --serve` runs
