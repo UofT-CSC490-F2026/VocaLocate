@@ -314,13 +314,45 @@ test("previews stop on their own after five seconds and report blocked playback"
   ok.close();
 });
 
+test("a preview asks for the result's own file and explains an out-of-date result", async () => {
+  const stale = "/api/audio/SFX/1?path=D%3A%5CSFX%5Cproj%5Cclang.wav";
+  const app = await boot({ routes: { ...searchRoute, [`GET ${stale}`]: { status: 409, body: { error: "This result is out of date. Search again." } } } });
+  await app.w.chooseExample(READY().examples[0]);
+  await flush();
+  app.w.document.querySelectorAll("#r-list .btn.play")[0].click();
+  assert.equal(app.ev("S.player.getAttribute('src')"), stale); // id and path (#88)
+  app.ev("S.player").dispatchEvent(new app.w.Event("error"));
+  await flush();
+  assert.equal(app.ev("S.playing"), null);
+  assert.equal(app.$("#notice").textContent, "This result is out of date. Search again.");
+  assert.deepEqual(app.calls.at(-1), { method: "GET", url: stale, body: undefined });
+  // Any other failure (here a 404, or a file that serves but won't decode) is announced as before.
+  app.$("#notice").textContent = "";
+  app.w.select(1);
+  app.w.previewSel();
+  assert.equal(app.ev("S.player.getAttribute('src')"), "/api/audio/SFX/2?path=D%3A%5CSFX%5Cmisc%5Ca%3Ab.wav");
+  app.ev("S.player").dispatchEvent(new app.w.Event("error"));
+  await flush();
+  assert.equal(app.$("#notice").textContent, "");
+  app.set(`GET ${stale}`, { status: 200, body: undefined });
+  await app.w.playFailed(stale);
+  assert.equal(app.$("#notice").textContent, "");
+  app.close();
+});
+
 test("reveal opens the folder, or copies the path on an older engine", async () => {
   const app = await boot({ routes: { ...searchRoute, "POST /api/reveal": { status: 200, body: {} } } });
   await app.w.chooseExample(READY().examples[0]);
   await flush();
   app.$("#r-list [title='Show in folder']").click();
   await flush();
-  assert.deepEqual(app.calls.at(-1).body, { library: "SFX", id: 1 });
+  // The result's path goes along, so a rescan that moved its id can't reveal a different file (#88).
+  assert.deepEqual(app.calls.at(-1).body, { library: "SFX", id: 1, path: "D:\\SFX\\proj\\clang.wav" });
+  app.set("POST /api/reveal", { status: 409, body: { error: "This result is out of date. Search again." } });
+  app.$("#r-list [title='Show in folder']").click();
+  await flush();
+  assert.equal(app.$("#notice").textContent, "This result is out of date. Search again.");
+  assert.equal(app.w.document.querySelectorAll("[title='Show in folder']").length, 3); // not an older engine
   app.set("POST /api/reveal", { status: 500, body: { error: "explorer failed" } });
   app.$("#r-list [title='Show in folder']").click();
   await flush();
@@ -359,7 +391,7 @@ test("dragging a match offers the file to other apps", async () => {
   const e = new app.w.Event("dragstart", { bubbles: true });
   Object.defineProperty(e, "dataTransfer", { value: { setData: (k, v) => { data[k] = v; }, types: [] } });
   row.dispatchEvent(e);
-  assert.equal(data["DownloadURL"], "audio/wav:a_b.wav:http://localhost/api/audio/SFX/2");
+  assert.equal(data["DownloadURL"], "audio/wav:a_b.wav:http://localhost/api/audio/SFX/2?path=D%3A%5CSFX%5Cmisc%5Ca%3Ab.wav");
   assert.ok(row.classList.contains("dragging"));
   row.dispatchEvent(new app.w.Event("dragend"));
   assert.ok(!row.classList.contains("dragging"));
