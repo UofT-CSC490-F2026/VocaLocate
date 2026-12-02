@@ -1,11 +1,11 @@
-"""Summarize the fusion_calibration (#76) QVIM runs across seeds, next to results/alpha_hints (#75).
+"""Summarize the fusion_calibration (#76) QVIM runs across seeds.
 
 Reads results/fusion_calibration_qvim/runs/seed-*/<hint>_{validation,evaluation}.json written by
 scripts/run_qvim_calibration.sh, removes machine-specific path prefixes from them (--scrub), and
 writes summary.json and results.md beside them.
 
     python scripts/summarize_qvim_calibration.py --dir results/fusion_calibration_qvim \
-        [--compare path/to/alpha_hints/results.json] [--scrub C:\\Users\\me=<HOME> ...]
+        [--scrub C:\\Users\\me=<HOME> ...]
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def summarize(root: Path, pairs: list[tuple[str, str]]) -> dict:
     return out
 
 
-def markdown(s: dict, compare: dict | None) -> str:
+def markdown(s: dict) -> str:
     n = len(s["seeds"])
     f = lambda x: f"{x:.3f}"
     sig = lambda d: f"{d['mean_difference']:+.3f} ({d['seeds_ci_above_0']}/{n})" if d["mean_difference"] >= 0 else \
@@ -79,17 +79,13 @@ def markdown(s: dict, compare: dict | None) -> str:
              "",
              "## Exact-recording MRR on EVAL",
              "",
-             "| Hint | α per seed (DEV) | Voice | Text | α = 0.5 | Selected α | Selected − voice | Selected − text |"
-             + (" #75 fused |" if compare else ""),
-             "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |" + (" ---: |" if compare else "")]
+             "| Hint | α per seed (DEV) | Voice | Text | α = 0.5 | Selected α | Selected − voice | Selected − text |",
+             "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for cond, c in s["conditions"].items():
         e, d = c["eval"], c["eval_differences"]
         row = (f"| `{cond}` | {', '.join(f'{a:.2f}' for a in c['alpha_per_seed'])} | {f(e['voice_only']['mrr'])} | "
                f"{f(e['text_only']['mrr'])} | {f(e['equal_weight']['mrr'])} | **{f(e['selected']['mrr'])}** | "
                f"{sig(d['selected_minus_voice_only']['mrr'])} | {sig(d['selected_minus_text_only']['mrr'])} |")
-        if compare:
-            r = compare["rungs"].get(cond)
-            row += f" {f(r['benchmarks']['qvim_eval']['rows']['fused_free']['mrr'])} |" if r else " – |"
         lines.append(row)
     lines += ["",
               f"Differences are the mean over seeds of #76's paired bootstrap (resampling whole target sounds); "
@@ -113,15 +109,13 @@ def markdown(s: dict, compare: dict | None) -> str:
 def main(argv: list[str] | None = None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dir", default="results/fusion_calibration_qvim")
-    ap.add_argument("--compare", help="results/alpha_hints/results.json from #75")
     ap.add_argument("--scrub", nargs="*", default=[], help="PREFIX=TOKEN pairs replaced in the run reports")
     args = ap.parse_args(argv)
     pairs = [tuple(p.split("=", 1)) for p in args.scrub]
     root = Path(args.dir)
     s = summarize(root, pairs)
-    compare = json.loads(Path(args.compare).read_text(encoding="utf-8")) if args.compare else None
     (root / "summary.json").write_text(json.dumps(s, indent=2), encoding="utf-8")
-    (root / "results.md").write_text(markdown(s, compare), encoding="utf-8")
+    (root / "results.md").write_text(markdown(s), encoding="utf-8")
     print((root / "results.md").read_text(encoding="utf-8"))
     return s
 
