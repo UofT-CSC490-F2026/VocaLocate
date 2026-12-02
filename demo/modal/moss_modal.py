@@ -1,30 +1,30 @@
 """MOSS acoustic keywords for every QVIM DEV/EVAL reference sound, on Modal GPUs.
 
-Runs the annotation of scripts/moss-acoustic-tag-generation (#74) unchanged: Carmen's acoustic
+Runs the annotation of vocalocate_demo.fusion_calibration.moss (#74) unchanged: Carmen's acoustic
 prompt, `moss.annotate_audio` and its parser, MOSS-Audio-4B-Instruct pinned to one revision. Only the
 batching and the GPU are new: a CPU laptop takes minutes per clip, a GPU container seconds.
 
 Inputs are the cleaned reference clips (32 kHz mono, the audio the retrievers see), read locally
 from the lake and sent to the containers; the output is one JSON keyed by each clip's group_key,
-the key demo/scripts/build_qvim_hints.py reads.
+the key ``vocalocate_demo.fusion_calibration.build_qvim_hints`` reads.
 
-    modal run scripts/moss-acoustic-tag-generation/moss_modal.py --lake <lake> --limit 2      # smoke test
-    modal run scripts/moss-acoustic-tag-generation/moss_modal.py --lake <lake>                # all 217 sounds
+    modal run demo/modal/moss_modal.py --lake <lake> --limit 2      # smoke test
+    modal run demo/modal/moss_modal.py --lake <lake>                # all 217 sounds
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import modal
 
 MODEL_ID = "OpenMOSS-Team/MOSS-Audio-4B-Instruct"
 MODEL_REVISION = "3d06de33e750be89cf13630274d90fcee81d128f"
 MOSS_REPO = "https://github.com/OpenMOSS/MOSS-Audio.git"
-# This file sits beside moss.py; inside the container it is /root/moss_modal.py and the folder is mounted.
-SCRIPT_DIR = Path(__file__).resolve().parent
+MOSS_SOURCE_REVISION = "66326e6e0db34f036c86a76ba005efa4830c69dd"
+SOURCE_DIR = Path(__file__).resolve().parents[1] / "src" / "vocalocate_demo"
 BENCHES = ("qvim_dev", "qvim_eval")
 
 
@@ -38,15 +38,16 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("git", "ffmpeg")
     .run_commands(
-        f"git clone {MOSS_REPO} /opt/MOSS-Audio",
+        f"git clone --no-checkout {MOSS_REPO} /opt/MOSS-Audio && "
+        f"git -C /opt/MOSS-Audio checkout --detach {MOSS_SOURCE_REVISION}",
         "cd /opt/MOSS-Audio && pip install --extra-index-url https://download.pytorch.org/whl/cu128 "
         "-e '.[torch-runtime]'",
     )
     .pip_install("huggingface_hub", "soundfile", "scipy")
     .run_function(_download)
 )
-if (SCRIPT_DIR / "moss.py").is_file():
-    image = image.add_local_dir(str(SCRIPT_DIR), "/opt/moss-tags")
+if (SOURCE_DIR / "fusion_calibration" / "moss.py").is_file():
+    image = image.add_local_dir(str(SOURCE_DIR), "/opt/vocalocate_demo")
 app = modal.App("vocalocate-moss-tags", image=image)
 
 
@@ -54,22 +55,29 @@ app = modal.App("vocalocate-moss-tags", image=image)
 class Annotator:
     @modal.enter()
     def load(self):
+        from importlib.metadata import PackageNotFoundError, version
         import os
         import sys
 
         os.chdir("/opt/MOSS-Audio")  # moss.py imports the runtime as `src.*` from the repo root
-        sys.path[:0] = ["/opt/MOSS-Audio", "/opt/moss-tags"]
-        import moss
+        sys.path[:0] = ["/opt", "/opt/MOSS-Audio"]
+        from vocalocate_demo.fusion_calibration import moss
 
         self.moss = moss
         self.prompt = moss.load_prompt()
-        self.model, self.processor, self.torch = moss.load_runtime(MODEL_ID, "cuda")
-        self.git = os.popen("git -C /opt/MOSS-Audio rev-parse HEAD").read().strip()
+        self.model, self.processor, self.torch = moss.load_runtime(
+            MODEL_ID, "cuda", revision=MODEL_REVISION,
+        )
+        self.git = MOSS_SOURCE_REVISION
+        self.runtime_versions = {}
+        for package in ("torch", "transformers", "huggingface-hub", "soundfile", "scipy"):
+            try:
+                self.runtime_versions[package] = version(package)
+            except PackageNotFoundError:
+                self.runtime_versions[package] = None
 
     @modal.method()
     def annotate(self, items: list[tuple[str, bytes]]) -> list[dict]:
-        import tempfile
-
         import io
         from math import gcd
 
@@ -94,7 +102,8 @@ class Annotator:
                 rec.update(duration_sec=round(len(wav) / sr_out, 3), sample_rate=sr_out)
             except Exception as exc:  # recorded per clip, as moss.main does
                 rec = {"status": "fail", "tags": [], "error": f"{type(exc).__name__}: {exc}"}
-            rec.update(group_key=key, file_sha256=hashlib.sha256(audio).hexdigest(), moss_code=self.git)
+            rec.update(group_key=key, file_sha256=hashlib.sha256(audio).hexdigest(),
+                       moss_code=MOSS_SOURCE_REVISION, runtime_versions=self.runtime_versions)
             out.append(rec)
             print(f"{key}: {rec['status']} {', '.join(rec.get('tags', []))}", flush=True)
         return out
@@ -102,7 +111,9 @@ class Annotator:
 
 def _references(lake: Path) -> list[tuple[str, Path]]:
     import duckdb
+    from vocalocate_demo.data import rebase_lake_path
 
+    lake = lake.resolve()
     con = duckdb.connect(str(lake / "warehouse" / "vocalocate.duckdb"), read_only=True)
     try:
         rows = con.execute(
@@ -112,15 +123,17 @@ def _references(lake: Path) -> list[tuple[str, Path]]:
         con.close()
     out = []
     for key, clean in rows:
-        p = Path(clean)
-        if not p.is_absolute():  # warehouse paths are relative to the lake's parent (e.g. runs_vim\lake\...)
-            p = lake.parent / Path(*Path(clean.replace("\\", "/")).parts[1:])
+        p = Path(rebase_lake_path(str(clean), lake))
+        if not p.is_absolute():
+            p = lake.parent / PureWindowsPath(str(p)).as_posix()
         out.append((key, p))
     return out
 
 
 @app.local_entrypoint()
 def main(lake: str, out: str = "demo/results/fusion_calibration_qvim/moss_acoustic.json", limit: int = 0, batch: int = 16):
+    if limit < 0 or batch <= 0:
+        raise ValueError("limit must be nonnegative and batch must be positive")
     refs = _references(Path(lake))
     if limit:
         refs = refs[:limit]
@@ -128,9 +141,12 @@ def main(lake: str, out: str = "demo/results/fusion_calibration_qvim/moss_acoust
     batches = [items[i:i + batch] for i in range(0, len(items), batch)]
     print(f"{len(items)} reference sounds in {len(batches)} batches")
     records = [r for chunk in Annotator().annotate.map(batches) for r in chunk]
-    prompt = (SCRIPT_DIR / "prompts" / "acoustic_keyword_gen_instruction.txt").read_text(encoding="utf-8").strip()
+    prompt = (SOURCE_DIR / "fusion_calibration" / "prompts" / "acoustic_keyword_gen_instruction.txt").read_text(encoding="utf-8").strip()
     result = {
         "model": MODEL_ID, "model_revision": MODEL_REVISION,
+        "moss_source_revision": MOSS_SOURCE_REVISION,
+        "runtime_versions": records[0].get("runtime_versions", {}) if records else {},
+        "generation_settings": {"max_new_tokens": 1024, "do_sample": False, "use_cache": True},
         "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
         "n": len(records), "n_failed": sum(r["status"] != "success" for r in records),
         "sounds": {r.pop("group_key"): r for r in records},

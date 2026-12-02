@@ -37,7 +37,7 @@ vocalocate = "vocalocate_demo.desktop:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-vocalocate_demo = ["ui/*", "configs/*.toml", "efficientat/LICENSE"]
+vocalocate_demo = ["ui/*", "configs/*.toml", "efficientat/LICENSE", "fusion_calibration/prompts/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

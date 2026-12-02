@@ -71,7 +71,11 @@ Existing routes keep their shapes (tests depend on them):
   partial index is ignored (`text_ignored`) and `/api/text-search` matches file names only (`note`): the
   CLAP audio matrix is built once, for the final index.
 - `GET  /api/libraries/<name>` → as before.
-- `GET  /api/audio/<library>/<id>` → as before (only indexed files).
+- `GET  /api/audio/<library>/<id>[?path=<result path>]` → as before (only indexed files). A rescan can
+  reorder the index, so an id from an earlier search may now name another file: the UI sends the
+  result's `path`. If `<id>` still names that path it is served; else the path is looked up in the
+  current index (a file the index does not hold is never served); if the index no longer holds it,
+  409 `{"error": "This result is out of date. Search again."}`. Without `path`, the id alone (as before).
 - `GET  /api/example/<id>` → as before.
 - `POST /api/libraries` {"name", "roots"} → 202, as before; now also persisted to settings.json.
 - `POST /api/search` {"library", "model", "audio"(b64 wav) | "example", "text", "k"} → as before.
@@ -107,8 +111,8 @@ New:
   most recent one that is not active). Its library embeddings are still cached, so nothing is
   re-embedded. 400 if there is no earlier release, the id is unknown, or its files were changed.
 - `POST /api/settings` {"model"?, "autostart"?, "text"?} → 200 new settings.
-- `POST /api/reveal` {"library", "id"} → opens the file's folder with the file selected (Explorer
-  `/select,`), only for indexed files.
+- `POST /api/reveal` {"library", "id", "path"?} → opens the file's folder with the file selected (Explorer
+  `/select,`), only for indexed files. `path` is checked like `/api/audio`'s: 409 for an out-of-date result.
 
 Text search and the LLM query-rewriting workflow (demo/README.md, "Text search and the LLM query-rewriting
 workflow"; the code and the JSON fields call it the "query agent"/`agent`):

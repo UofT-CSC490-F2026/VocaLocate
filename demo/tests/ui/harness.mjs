@@ -130,6 +130,7 @@ export async function boot({ routes = {}, status = READY(), storage = {}, option
     createGain() { return { gain: { value: 1 }, connect() {} }; }
     createScriptProcessor() { const n = node(); app.processor = n; return n; }
     decodeAudioData(buf, ok, err) {
+      app.decodeCalls = (app.decodeCalls || 0) + 1;
       if (options.decodeFails) { err(new Error("bad audio")); return undefined; }
       const ab = options.decoded || audioBuffer();
       if (options.decodePromise) return Promise.resolve(ab);

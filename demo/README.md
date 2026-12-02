@@ -1,5 +1,7 @@
 # VocaLocate demos: semi-hard negative mining
 
+For the voice and text benchmark, see the [QVIM fusion guide](results/fusion_calibration_qvim/README.md).
+
 Two working versions of VocaLocate from the "Semi-Hard Negative Mining Approach"
 table in *Project Feature - List to Confirm*, built on top of the A2 data
 pipeline in [`../pipeline`](../pipeline):
@@ -76,6 +78,16 @@ On Windows, `scripts/install_windows.ps1 -Wheels <dir> [-Models <dir>] [-Autosta
 the two wheels (`pip wheel --no-deps -w dist ../pipeline .`) into `%LOCALAPPDATA%\VocaLocate\venv`,
 optionally imports trained models, and adds a Start-menu shortcut.
 
+On macOS, `bash scripts/install_macos.sh [--wheels <dir>] [--models <dir>] [--autostart]` does the same
+into `~/Library/Application Support/VocaLocate/venv` and adds `VocaLocate.app` to `~/Applications`
+(Launchpad, Spotlight). Without `--wheels` it builds them from this checkout. It needs Python 3.11+
+(python.org or `brew install python@3.12`; macOS's own `python3` is too old). `--autostart` adds a
+LaunchAgent that starts the server at login; delete `~/Library/LaunchAgents/org.vocalocate.server.plist`
+to turn it off.
+
+Both installers set up the app, not Python: the user still needs a Python 3.11+ and the first install
+downloads PyTorch.
+
 `vocalocate` starts the background server if it is not already running (one instance per data
 dir), waits for it, and opens its own window (Edge or Chrome in app mode, else your default
 browser). `vocalocate --background` starts the server without a window; `vocalocate --serve` runs
@@ -121,12 +133,19 @@ the background (incremental: only new or changed files are embedded). A folder t
 as an unplugged drive, keeps its cached index.
 
 **Searching** is one screen. Press Space to start recording and Space again to stop; the search runs
-automatically. Recording always uses the operating system's default input, not a microphone picked
-in the browser's site settings; to record from another mic, make it the system default. Typing in the hint box re-ranks the results (a short delay after you stop typing)
-using the cached query embedding. Up/Down moves through the matches, Enter plays the selected one
-(5-second preview), and each result can be shown in its folder. The
+automatically. Recording stops at 20 seconds and uses the operating system's default input. To
+record from another mic, make it the system default. You can also load or drop an audio file up
+to 25 MB. Uploads longer than 20 seconds are shortened, and matching uses the first 10 seconds of
+cleaned audio. The optional text hint refines an imitation search using the cached query
+embedding. Use the text-only field to search without a recording; results appear as you type and
+are then refined automatically. Up/Down moves through the matches, Enter previews the first five seconds of the
+selected result, and each result can be shown in its folder. The
 model (the shared model by default when it is installed; otherwise VocaLocate B, A or the baseline)
 is chosen in the settings popover (the sliders button, top right).
+
+The results summary shows how many matches were returned, how many files were searched, and how
+long the search took. Score bars scale to the current results. Compare numeric scores within the
+same retrieval mode.
 
 **Start when I sign in** (Windows, off by default) is a setting in the app. It puts `VocaLocate.vbs`
 in your Startup folder, which starts the background server with no window. Turning it off deletes
@@ -1012,10 +1031,7 @@ any source already in a lake. For example, VimSketch after
 
 ## Offline fusion calibration
 
-With the demo's `text` dependencies installed, run
-`python -m vocalocate_demo.fusion_calibration.calibrate_fusion` to select a voice/text weight on validation recordings and evaluate it on held-out recordings.
-Both phases use a saved voice checkpoint and a local CLAP snapshot directory.
-See the [calibration guide](src/vocalocate_demo/fusion_calibration/README.md) for the manifest requirements and commands.
+The [QVIM fusion guide](results/fusion_calibration_qvim/README.md#reproduce-the-results) explains how to prepare manifests, select the voice weight on validation recordings, and evaluate it on held-out recordings.
 
 ## Results
 

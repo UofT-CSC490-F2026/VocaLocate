@@ -2,10 +2,10 @@
 
 QVIM DEV becomes the validation split ("val") and QVIM EVAL the held-out split ("test"), so
 calibrate_fusion chooses α on DEV and reports it once on EVAL. Every imitation gets one row per
-hint condition. The hints come from scripts/build_qvim_hints.py (hints.csv), and #74's annotation
+hint condition. The hints come from vocalocate_demo.fusion_calibration.build_qvim_hints (hints.csv), and #74's annotation
 columns come from the MOSS run (moss_acoustic.json).
 
-    python scripts/qvim_calibration_manifests.py --lake $LAKE --audio-root $AUDIO_ROOT \
+    python -m vocalocate_demo.fusion_calibration.qvim_calibration_manifests --lake $LAKE --audio-root $AUDIO_ROOT \
         --hints results/fusion_calibration_qvim/hints.csv \
         --moss results/fusion_calibration_qvim/moss_acoustic.json \
         --out results/fusion_calibration_qvim
@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--lake", required=True)
     ap.add_argument("--audio-root", required=True)
-    ap.add_argument("--hints", required=True, help="hints.csv from scripts/build_qvim_hints.py")
+    ap.add_argument("--hints", required=True, help="hints.csv from vocalocate_demo.fusion_calibration.build_qvim_hints")
     ap.add_argument("--moss", required=True, help="moss_acoustic.json from moss_modal.py")
     ap.add_argument("--out", required=True)
     args = ap.parse_args(argv)
