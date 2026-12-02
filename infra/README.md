@@ -177,3 +177,28 @@ aws stepfunctions start-execution --state-machine-arn "$(terraform output -raw s
 
 The last step rebuilds the warehouse from the restored lake, runs the data-quality report and
 re-crawls the catalog, which verifies the environment end to end.
+
+## Source file guide
+
+Paths in this guide are relative to the repository root.
+
+### `infra/` (Terraform)
+
+| File | What it does |
+| --- | --- |
+| `bootstrap/main.tf` | Once per account: Terraform state bucket, GitHub and Modal OIDC providers, monthly budget alert |
+| `backup/main.tf` | Prod's backup buckets in us-east-2, in their own state so destroying prod leaves them intact |
+| `envs/dev/main.tf`, `envs/prod/main.tf` | Each environment: one call to `vocalocate_stack` with its sizes and safety settings |
+| `envs/*/variables.tf`, `outputs.tf`, `versions.tf` | Inputs, printed outputs (bucket names, role ARNs), provider and backend versions |
+| `envs/*/terraform.tfvars.example` | Template for the values you fill in before `terraform apply` |
+| `modules/vocalocate_stack/` | Everything one environment needs; wires the modules below together. `tests/stack.tftest.hcl` checks it offline |
+| `modules/bucket/` | A private, encrypted, TLS-only S3 bucket; every bucket in the project uses it |
+| `modules/network/` | A small VPC: two public subnets, outbound-only security group, S3 gateway endpoint |
+| `modules/data_lake/` | The raw, lake and models buckets, and replication to the backups (prod) |
+| `modules/pipeline_compute/` | ECR repository, ECS cluster, Fargate task definition, task roles, logs |
+| `modules/orchestration/` | Step Functions state machine (Ingest, LoadWarehouse, Report, Catalog), upload trigger, schedules |
+| `modules/warehouse_catalog/` | Glue crawler and catalog over the lake tables, and an Athena workgroup |
+| `modules/monitoring/` | SNS email alerts and CloudWatch alarms on failed runs |
+| `modules/access/` | IAM roles GitHub Actions and Modal assume with OIDC tokens; no stored keys |
+| `disaster-recovery.md` | The Part 5 runbook: destroy prod, rebuild it, restore its data, verify |
+| `README.md` | Deploying and running the pipeline on AWS |

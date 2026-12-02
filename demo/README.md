@@ -65,28 +65,7 @@ What was added to the pipeline for this (all covered by its tests):
 
 ## The app
 
-VocaLocate is a local desktop app: hum or say a sound, and it finds the matching file in your
-sound folders. Nothing is uploaded.
-
-```bash
-cd demo
-pip install -e ../pipeline -e '.[text]'   # Python 3.11+; [text] adds the CLAP text hint
-vocalocate                                # opens the app window
-```
-
-On Windows, `scripts/install_windows.ps1 -Wheels <dir> [-Models <dir>] [-Autostart]` installs from
-the two wheels (`pip wheel --no-deps -w dist ../pipeline .`) into `%LOCALAPPDATA%\VocaLocate\venv`,
-optionally imports trained models, and adds a Start-menu shortcut.
-
-On macOS, `bash scripts/install_macos.sh [--wheels <dir>] [--models <dir>] [--autostart]` does the same
-into `~/Library/Application Support/VocaLocate/venv` and adds `VocaLocate.app` to `~/Applications`
-(Launchpad, Spotlight). Without `--wheels` it builds them from this checkout. It needs Python 3.11+
-(python.org or `brew install python@3.12`; macOS's own `python3` is too old). `--autostart` adds a
-LaunchAgent that starts the server at login; delete `~/Library/LaunchAgents/org.vocalocate.server.plist`
-to turn it off.
-
-Both installers set up the app, not Python: the user still needs a Python 3.11+ and the first install
-downloads PyTorch.
+VocaLocate searches local sound folders using voice and text. For installation, model access and first-time use, see the [user installation guide](../USER_INSTALL_INSTRUCTIONS.md). Audio processing is local; model downloads and optional external text refinement can use the network.
 
 `vocalocate` starts the background server if it is not already running (one instance per data
 dir), waits for it, and opens its own window (Edge or Chrome in app mode, else your default
@@ -109,7 +88,7 @@ cached embeddings, installed models), `settings.json` (libraries, preferred mode
 **Model releases.** Training (`train`, `recipe`) and `recipe-text` write a `manifest.json` beside the
 checkpoints: the SHA-256 of every `.pt` and of `fusion.json`, each model's label, seed, preprocessing and
 best validation MRR, the α and CLAP model used for fusion, and where the run came from (source, seed,
-code commit). `fusion.json` also names the hash of each checkpoint its α was tuned on. An import:
+code commit). Newly bound `fusion.json` files can name the checkpoint hashes their α was tuned on; older configurations may not include these bindings. An import:
 
 - checks every file against the folder's manifest (a file edited afterwards is refused);
 - loads each checkpoint with `torch.load(weights_only=True)`, which refuses pickled code (the app and
@@ -150,6 +129,8 @@ same retrieval mode.
 **Start when I sign in** (Windows, off by default) is a setting in the app. It puts `VocaLocate.vbs`
 in your Startup folder, which starts the background server with no window. Turning it off deletes
 the file.
+
+The following screenshots show an earlier UI; controls and layout may have changed.
 
 | Setup | Search results |
 | --- | --- |
@@ -1094,3 +1075,33 @@ Text branch (frozen `laion/clap-htsat-unfused`, 145 test imitations with a hint 
   `shared`. Tuning `top_k` and the re-mining interval are untried.
 * Search is a brute-force cosine over cached embeddings. FAISS slots in where
   `search.search` ranks the vectors.
+
+## Source file guide
+
+Paths in this guide are relative to the repository root.
+
+### `demo/` (models and the search app)
+
+| File | What it does |
+| --- | --- |
+| `src/vocalocate_demo/cli.py` | The `vocalocate-demo` command: `run`, `train`, `benchmark`, `recipe`, `app`, ... |
+| `src/vocalocate_demo/data.py` | Reads training pairs, candidate sounds and cached features from the pipeline's warehouse |
+| `src/vocalocate_demo/model.py` | The dual encoder: one network for imitations, one for sound effects |
+| `src/vocalocate_demo/efficientat/` | The MobileNetV3 audio model used by the QVIM baseline (vendored, MIT licence) |
+| `src/vocalocate_demo/train.py` | Contrastive baseline training, then fine-tuning with mined negatives |
+| `src/vocalocate_demo/mining.py` | Picks hard-but-wrong sounds to train on: retrieval-driven, metadata-guided or random |
+| `src/vocalocate_demo/recipe.py`, `augment.py` | The QVIM 2025 winning recipe and its audio augmentations |
+| `src/vocalocate_demo/text.py` | The frozen CLAP model that scores text hints against sounds |
+| `src/vocalocate_demo/fusion.py` | Blends voice and text scores with the weight α, tuned on validation |
+| `src/vocalocate_demo/evaluate.py` | Retrieval metrics: Recall@K, MRR, nDCG |
+| `src/vocalocate_demo/experiment.py`, `demo_flow.py` | The end-to-end experiment and the one-command demo |
+| `src/vocalocate_demo/synth.py` | A synthetic sound set with imitations, so the demo runs offline |
+| `src/vocalocate_demo/search.py`, `app.py`, `ui/` | Indexes your folders and serves the local search app; `desktop.py` is the `vocalocate` launcher (data dir, single instance, autostart) |
+| `src/vocalocate_demo/report.py`, `summarize.py` | Write results as markdown and average them over seeds |
+| `src/vocalocate_demo/stats.py` | Error bars: paired bootstrap confidence intervals over per-query ranks (`compare`, `significance-report`) |
+| `results/qvim/` | Committed QVIM DEV/EVAL result tables, per-query ranks and the commands that regenerate them |
+| `modal/recipe_app.py` | Runs every training in its own Modal GPU container, reading from and writing to S3 |
+| `configs/demo.toml`, `configs/vimsketch.toml` | Settings for the synthetic demo and the VimSketch replication |
+| `tests/` | Mining, fusion, metrics, the recipe, the app and the full demo end to end |
+| `docs/` | App screenshots and a walkthrough video |
+| `README.md` | Experiments, how to run them, and results |
