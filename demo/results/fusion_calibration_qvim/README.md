@@ -148,17 +148,48 @@ EVAL three-seed mean MRR and R@5 are shown in each metric cell.
 | Literal + acoustic | 0.490 / 0.795 | 0.560 / 0.816 | 0.34 | 0.560 / 0.846 |
 | Natural language | 0.481 / 0.806 | 0.541 / 0.830 | 0.41 | 0.546 / 0.863 |
 
-Voice-only scored 0.346 MRR and 0.521 R@5. Calibrated fusion improved both metrics over voice-only for each hint in all three seeds. With category hints, top-1 category accuracy was 95.9% for text and 49.1% for voice. Within-category MRR was 0.602 for voice and 0.456 for text. Acoustic fusion improved MRR by 0.045 over voice-only. On seed 492, the natural-language α of 0.40 improved MRR from 0.532 to 0.548 and R@5 from 83.5% to 86.8% versus equal fusion. See the [generated table](results.md) and [machine-readable summary](summary.json).
+Voice-only scored 0.346 MRR and 0.521 R@5. Calibrated fusion improved both metrics over voice-only in
+every seed for all five hint conditions. For every condition, the paired 95% confidence interval for
+the MRR improvement was above zero in all three seeds. [Generated table](results.md).
+
+The category hint mostly identifies the class. Text top-1 category accuracy was 95.9%, versus 49.1%
+for voice. Within that class, exact-recording MRR was higher for voice (0.602) than text (0.456). The
+acoustic prompt asks for audible qualities and excludes source names. The original benchmark report
+counted source names in 10 of the 217 MOSS hints. Calibrated fusion with acoustic hints improved MRR
+by 0.045 over voice-only, with the paired interval above zero in all three seeds. [Original benchmark report][original].
+
+Sound designers may provide a sentence or a short list of keywords/tags, so the benchmark evaluates both
+forms. The natural-language `combined` condition averaged 0.546 MRR and 86.3% R@5. The concatenated
+`literal_acoustic` condition averaged 0.560 MRR and 84.6% R@5. The R@5 comparison is descriptive and
+has no significance test.
+
+For the app's general-purpose default, retain α = 0.50 (equal weighting). Its mean EVAL MRR was within
+0.01 of calibrated fusion in four of the five conditions. The mean DEV α across the four source-naming
+conditions was 0.41, close to a fixed α = 0.40. A separate fixed-weight sensitivity analysis compared
+α = 0.40 with α = 0.50 using 1,039 EVAL imitations and 98 references. The archived curve gives a mean
+MRR change of +0.003 across the four source-naming conditions and −0.042 when fusion uses acoustic
+hints. [Archived sensitivity curve][sensitivity].
+
+Section 4.2 reports a 95% CI of [−0.008, +0.014] for the source-naming analysis and [−0.066, −0.017]
+for the acoustic analysis. The source-naming gain is inconclusive, and the acoustic result shows a
+significant decrease. The archived curve contains only aggregate scores, so replay verifies the point
+estimates. The intervals are taken from Section 4.2.
+
+See the [generated table](results.md) and [machine-readable summary](summary.json) for the reproducible current benchmark results.
 
 ## Limitations
 
-- The hints describe the target recordings. They may overstate performance for hints provided by users.
-- CLAP may have encountered QVIM's Freesound-derived audio. The historical reports mark the training-overlap audit as unperformed.
-- Some acoustic tags contain source terms. The top-20 category precision is constrained by small candidate pools, with about five or six sounds per category.
+- The hints use the target's own metadata and audio. CLAP may also have encountered QVIM's Freesound-derived
+  audio during training. Treat the text and fused scores as optimistic upper bounds. Validation with
+  real user sentences and keyword or tag hints is still needed. The historical reports mark the
+  training-overlap audit as unperformed.
+- The top-20 category precision is constrained by small candidate pools, with about five or six sounds per category.
 - The fusion run cleans the lake audio a second time. This accounts for a small difference between the Section 4.1 voice-only result and this benchmark.
 
 [74]: https://github.com/UofT-CSC490-F2026/VocaLocate/pull/74
 [76]: https://github.com/UofT-CSC490-F2026/VocaLocate/pull/76
 [82]: https://github.com/UofT-CSC490-F2026/VocaLocate/pull/82
 [moss]: https://github.com/OpenMOSS/MOSS-Audio/tree/66326e6e0db34f036c86a76ba005efa4830c69dd
+[original]: https://github.com/UofT-CSC490-F2026/VocaLocate/blob/fdae963c68bfa74dc42f96a0dbd6ad5faa871c22/demo/results/fusion_calibration_qvim/README.md
 [qvim]: https://zenodo.org/records/17453307
+[sensitivity]: https://github.com/UofT-CSC490-F2026/VocaLocate/blob/817ecc4e0e21edf6f0b42b68b35d2a700f4139e0/demo/results/alpha_hints/alpha_curve.csv
