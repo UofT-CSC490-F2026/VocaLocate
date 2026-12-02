@@ -74,9 +74,12 @@ pip install -e ../pipeline -e '.[text]'   # Python 3.11+; [text] adds the CLAP t
 vocalocate                                # opens the app window
 ```
 
-On Windows, `scripts/install_windows.ps1 -Wheels <dir> [-Models <dir>] [-Autostart]` installs from
-the two wheels (`pip wheel --no-deps -w dist ../pipeline .`) into `%LOCALAPPDATA%\VocaLocate\venv`,
-optionally imports trained models, and adds a Start-menu shortcut.
+On Windows, `scripts/install_windows.ps1 -Wheels <dir> [-Models <dir>] [-Python <python.exe>] [-Autostart]`
+installs from the two wheels (`py -3.12 -m pip wheel --no-deps ./pipeline ./demo -w wheels` from the repo
+root) into `%LOCALAPPDATA%\VocaLocate\venv`, optionally imports trained models, and adds a Start-menu
+shortcut. Without `-Python` it uses `python` from PATH if that is 3.11+, else `py -3`. Before writing
+anything it stops with a clear error if either wheel is missing or that Python is older than 3.11; it
+also stops if creating the venv or a pip install fails.
 
 On macOS, `bash scripts/install_macos.sh [--wheels <dir>] [--models <dir>] [--autostart]` does the same
 into `~/Library/Application Support/VocaLocate/venv` and adds `VocaLocate.app` to `~/Applications`
