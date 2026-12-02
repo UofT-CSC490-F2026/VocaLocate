@@ -776,6 +776,40 @@ test("an unreadable file shows an error, and a failed example download keeps the
   text.close();
 });
 
+test("a first index that is partly embedded says how many clips a search covers", async () => {
+  const partial = { name: "SFX", state: "embedding", roots: ["D:\SFX"], progress: { done: 512, total: 2000 },
+    models_ready: ["m1"], files: null, searchable: { clips: 512, total: 2000 } };
+  const app = await boot({ status: { ...READY(), libraries: [partial] } });
+  assert.equal(app.ev("canSearch()"), true);
+  assert.match(app.$("#strip-text").textContent, /Indexing SFX: 512 of 2,000 files\. Searching 512 of 2,000 clips — indexing continues\.$/);
+  assert.doesNotMatch(app.$("#strip-text").textContent, /Search is already on/);
+  click(app, "#lib-btn");
+  assert.match(app.$("#libs").textContent, /Indexing 512 of 2,000 files\. Searching 512 of 2,000 clips — indexing continues\./);
+  app.set("GET /api/status", { status: 200, body: { ...READY(), libraries: [{ ...partial, searchable: null }] } });
+  await app.w.poll();
+  assert.match(app.$("#libs").textContent, /Indexing 512 of 2,000 files\. Searchable now\./);
+  app.close();
+});
+
+test("a search on a partly embedded library re-runs once the library is ready", async () => {
+  const partial = { ...READY().libraries[0], state: "embedding", progress: { done: 512, total: 2000 }, files: null,
+    searchable: { clips: 512, total: 2000 } };
+  const app = await boot({ status: { ...READY(), libraries: [partial] }, routes: searchRoute });
+  await app.w.chooseExample(READY().examples[0]);
+  await flush();
+  const searches = () => app.calls.filter((c) => c.url === "/api/search").length;
+  assert.equal(searches(), 1);
+  assert.equal(app.ev("S.rescans.has('SFX')"), true);
+  app.ev(`applyStatus(${JSON.stringify({ ...READY(), libraries: [{ ...partial, searchable: { clips: 768, total: 2000 } }] })})`);
+  await flush();
+  assert.equal(searches(), 1); // still embedding: the same take is not re-sent on every poll
+  app.ev(`applyStatus(${JSON.stringify(READY())})`);
+  await flush();
+  assert.equal(searches(), 2);
+  assert.equal(app.ev("S.rescans.has('SFX')"), false);
+  app.close();
+});
+
 // ------------------------------------------------------------------ library drawer
 test("the drawer lists libraries and switches, rescans and removes them", async () => {
   const two = { ...READY(), libraries: [...READY().libraries, { name: "Foley", state: "ready", roots: ["E:\\Foley"], models_ready: ["m1"] }] };

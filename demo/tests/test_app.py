@@ -252,7 +252,7 @@ def test_app_reports_missing_model_and_unindexed_library(tmp_path, caplog):
 def test_reindex_keeps_previous_results_visible_until_background_work_starts(tmp_path, monkeypatch):
     state = AppState(PipelineConfig(lake_root=tmp_path / "lake"), "sfx_meta")
     previous = Library(name="demo", roots=[str(tmp_path.resolve())])
-    previous.indexes["baseline"] = Mock()
+    previous.indexes["baseline"] = Mock(total=None)  # a complete index (a partial is not carried over)
     state.libraries["demo"] = previous
     thread = Mock()
     monkeypatch.setattr(app, "threading", SimpleNamespace(Thread=thread))

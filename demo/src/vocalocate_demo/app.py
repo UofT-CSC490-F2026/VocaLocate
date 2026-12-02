@@ -190,13 +190,17 @@ class Library:
 
     def public(self) -> dict:
         any_index = next(iter(self.indexes.values()), None)
+        # A first index publishes path-ordered prefixes while it embeds (progressive indexing); only one
+        # model's index exists then, and `files` waits for a complete one.
+        partial = any_index is not None and any_index.total is not None
         return {
             "name": self.name,
             "roots": self.roots,
             "state": self.state,
             "message": self.message,
             "folders": self.folders,
-            "files": len(any_index.clip_ids) if any_index else None,
+            "files": len(any_index.clip_ids) if any_index and not partial else None,
+            "searchable": {"clips": len(any_index.clip_ids), "total": any_index.total} if partial else None,
             "models_ready": sorted(self.indexes),
             "seconds": round((self.finished or time.time()) - self.started, 1),
             "summary": self.summary,
@@ -507,7 +511,7 @@ class AppState:
             old = self.libraries.get(name)
             if old is not None and old.roots == clean:
                 # Keep searching the previous index while the incremental re-index runs.
-                lib.indexes = dict(old.indexes)
+                lib.indexes = {n: i for n, i in old.indexes.items() if i.total is None}  # not a partial
                 lib.saved = old.saved
             self.libraries[name] = lib
         if persist:
@@ -552,6 +556,8 @@ class AppState:
             for idx in list(indexes.values()):
                 if not self._current(lib) or lib.indexes is not indexes:
                     return  # deleted, or re-indexed since: the newer index warms its own matrices
+                if idx.total is not None:
+                    continue  # a first index still embedding: its final index is warmed when it lands
                 if not any(_share_clap(d, idx) for d in done):
                     _clap_matrix(self.cfg, lib.name, idx, self.clap, lock=self.wh_lock)
                 done.append(idx)
@@ -608,11 +614,21 @@ class AppState:
                     lib.progress = None
                     t0 = time.time()
 
-                    def progress(done, total, lib=lib):
+                    def progress(done, total, lib=lib, name=name):
+                        if lib.state == "scanning":  # the scan is over once embedding reports progress
+                            lib.state, lib.message = "embedding", f"Embedding with {MODEL_LABELS[name]}"
                         lib.progress = {"done": done, "total": total}
 
+                    def publish(partial, lib=lib, name=name):
+                        with self.lock:
+                            if self._current(lib):
+                                lib.indexes[name] = partial
+
+                    # Progressive indexing: while nothing complete is searchable yet, each embedded chunk
+                    # publishes the path-ordered prefix done so far (ids stay valid in the final index).
+                    extra = {"publish": publish} if incremental and not fresh else {}
                     idx = index_library(self.cfg, [Path(r) for r in lib.roots], lib.name, model, tcfg, version,
-                                        scan=i == 0, lock=self.wh_lock, progress=progress)
+                                        scan=i == 0, lock=self.wh_lock, progress=progress, **extra)
                     lib.progress = None
                     if not self._current(lib):
                         return False
@@ -631,6 +647,11 @@ class AppState:
             except Exception as exc:  # report to the UI instead of killing the thread silently
                 log.exception("indexing %s failed", lib.name)
                 lib.progress = None
+                # A failed first index must not leave a partial looking complete. Dropped in place: a failed
+                # re-index keeps the same dict, which a running warm_text checks by identity.
+                with self.lock:
+                    for n in [n for n, i in lib.indexes.items() if i.total is not None]:
+                        del lib.indexes[n]
                 lib.state, lib.message, lib.finished = "error", f"{type(exc).__name__}: {exc}", time.time()
                 return False
 
@@ -677,6 +698,9 @@ class AppState:
             # Never fail a search over the hint: rank by voice and say why the hint was not used.
             ignored = ("text hints are still loading; showing voice-only results" if self.text_state == "loading"
                        else self.text_error or "text hints are off; start the app with --text to use them")
+        elif text and idx.total is not None:
+            # A first index still embedding: no CLAP matrix is built for a prefix that is about to grow.
+            ignored = "text hints apply once this library finishes indexing; showing voice-only results"
         elif text and idx.text_score_cache.get(text.lower()) is None and idx.clap is None and _clap_busy():
             # CLAP is embedding a library in the background (warm_text): don't hold the search for minutes.
             ignored = "text hints are still being prepared for this library; showing voice-only results"
@@ -815,6 +839,8 @@ class AppState:
         if self.clap is None:
             note = ("the text model is still loading; matching file names only" if self.text_state == "loading"
                     else "the text model is off; matching file names only")
+        elif idx.total is not None:  # a first index still embedding: no CLAP job per growing prefix
+            note = "this library is still indexing; matching file names only for now"
         else:
             audio, why = self._clap_audio(library, idx)
             if audio is None:
