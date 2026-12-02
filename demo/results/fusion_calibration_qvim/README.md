@@ -1,83 +1,164 @@
-# Fusion calibration (#76) on QVIM
+# QVIM voice and text fusion
 
-This is the first run of #76's `fusion_calibration.calibrate_fusion` on real data. QVIM DEV is the
-validation split: α is chosen there, on a grid with step 0.01. QVIM EVAL is the held-out split: it is
-reported once, at that α. Each QVIM imitation is paired with a text hint for its target sound, in five
-forms built from #74's annotation fields. The shared VimSketch model is calibrated separately for
-seeds 490, 491 and 492. #76's code runs unchanged. **Start with [`results.md`](results.md).**
+The experiment measures how text hints complement a vocal imitation when retrieving its exact sound effect. It uses the shared VimSketch voice encoder for seeds 490, 491, and 492, and CLAP HTSAT Unfused for text-to-audio scoring. The experiment workflow comes from [PR #74][74], [PR #76][76], and [PR #82][82].
 
-## Hints
+## Data and hints
 
-| Condition | Example | Source |
-| --- | --- | --- |
-| `class` | `dog barks` | QVIM class only (#74's *Sound category*) |
-| `class_filename` | `dog barks english shepherd deep barking lively` | class plus the readable words of the reference file name (#74's *Additional literal descriptors*), with no LLM; codes, counters and extensions are dropped |
-| `acoustic` | `high-pitched, sharp, brief, metallic, transient` | MOSS-Audio-4B-Instruct keywords only (#74's acoustic prompt and parser); the source is not named |
-| `literal_acoustic` | `sword shing hits, high-pitched, metallic, sharp, brief, resonant` | the literal phrase followed by the MOSS keywords, joined with no LLM |
-| `combined` | `A sword hits with a high-pitched, metallic, sharp, brief, and resonant sound.` | #74's combined-hint prompt, written by Qwen2.5-3B-Instruct, greedy |
+QVIM DEV selects the voice weight. QVIM EVAL measures performance at that fixed weight. The [exclusion list](cross_split_exclusions.csv) removes `Whip/Whip06.wav` and the imitations that target it from both splits. DEV then has 966 imitations and 118 reference recordings. EVAL has 1,036 imitations and 97 references.
 
-**How the MOSS keywords were made.** `scripts/moss-acoustic-tag-generation/moss_modal.py` ran #74's
-`moss.annotate_audio` with its acoustic prompt on all 217 QVIM DEV/EVAL reference clips (cleaned
-32 kHz mono). It used 4 Modal L4 GPUs and had 0 failures. The only change from #74 is how audio is
-loaded: the WAV is decoded with soundfile and resampled in the container, because MOSS's torchcodec
-loader could not find FFmpeg there. The prompt forbids source names, yet 10 of 217 sounds still got one
-(mostly "hissing"/"rumble"; "thunder" on 4 clips). `scripts/build_qvim_hints.py` then wrote all five
-conditions. All 217 LLM replies were valid, so none fell back to the literal text.
-
-## Findings (EVAL, mean of 3 seeds)
-
-- **The shipped α = 0.5 holds up.** DEV picks about 0.3–0.5 for hints that name the source, and about 0.7
-  for MOSS keywords that only describe the sound. At α = 0.5, EVAL MRR is within 0.01 of the selected α
-  for every hint except `acoustic` (0.377 vs 0.391).
-- **Text finds the kind of sound; the voice finds the exact recording.** With the class hint, text alone ranks
-  a sound of the right class first 96% of the time; voice alone does 49%. Within the right class,
-  the voice ranks the exact recording better than text: within-category MRR 0.602 vs 0.456.
-  Fusion keeps both strengths: 92% top-1 category, 0.567 within-category MRR, and the best overall MRR.
-- **Fusion beats voice alone with every hint, in every seed.** This holds even for MOSS keywords that
-  never name the source (+0.045).
-- **The LLM sentence does not beat the plainly joined words.** `combined` scores 0.546 and
-  `literal_acoustic` 0.560. On their own as text, MOSS keywords make the hint weaker, not stronger:
-  `class_filename` text MRR is 0.536 and `literal_acoustic` is 0.490.
-- **An independent implementation agrees.** A separate α script written earlier (PR #75, closed in favour of
-  this one) gave the same EVAL MRR within 0.005 for every hint, using the same hints.
-
-## Files
-
-| File | What it is |
+| Condition | How it is made |
 | --- | --- |
-| `moss_acoustic.json` | MOSS's raw output per sound: model revision, prompt hash, file hash. |
-| `hints.csv`, `hints_moss.json` | Every hint, plus the MOSS-based hints with the LLM's raw replies. |
-| `queries.csv`, `references.csv` | #76's manifests, from `scripts/qvim_calibration_manifests.py`. Audio paths are relative to the folder that holds the lake. |
-| `cross_split_exclusions.csv` | `Whip/Whip06.wav` is the same recording in QVIM DEV and EVAL. As #76's README asks, it is removed from both splits with `--exclude-recordings`; this drops 3 imitations per split. |
-| `runs/seed-*/<hint>_{validation,evaluation}.json` | #76's own reports. Machine-specific paths are replaced by `<WORK>`, `<AUDIO_ROOT>` and `<CLAP …>`. |
-| `summary.json`, `results.md` | Seed-averaged tables, from `scripts/summarize_qvim_calibration.py`. |
+| `class` | Readable sound category from QVIM metadata |
+| `class_filename` | Category and descriptive words from the reference filename after stripping library codes and counters |
+| `acoustic` | MOSS acoustic keywords such as pitch, texture, and duration |
+| `literal_acoustic` | The literal category and filename terms joined with the acoustic keywords |
+| `combined` | A natural-language hint Qwen writes from the literal and acoustic fields |
 
-## Caveats
+Each reference gets one hint per condition and all its imitations reuse that hint. The [literal prompt](../../src/vocalocate_demo/fusion_calibration/prompts/literal_keyword_extraction_instruction.txt) defines the fields for deterministic extraction. The [acoustic prompt](../../src/vocalocate_demo/fusion_calibration/prompts/acoustic_keyword_gen_instruction.txt) drives MOSS. The [combined prompt](../../src/vocalocate_demo/fusion_calibration/prompts/combined_text_hint_instruction.txt) drives Qwen with greedy decoding and one retry on invalid JSON. A failed retry falls back to the joined descriptors.
 
-- **The hints describe the target itself** (an oracle-style user who knows what they want). CLAP may also
-  have seen these Freesound-derived sounds. The text and fused rows are therefore upper bounds, not
-  estimates for real hints. The training-overlap audit (`--training-inventory`) was not run.
-- **Category precision@20 is capped low on QVIM.** A class has about 5–6 reference sounds, so at most about
-  0.3 of the 20 shown results can match. Compare methods with each other, not with 1.0.
-- **#76 cleans audio a second time.** It re-runs the pipeline's cleaning and feature steps on the lake's
-  already-cleaned audio. This changes voice MRR very slightly (EVAL voice-only 0.346 here vs 0.344 from
-  the lake's own features).
-- **DEV is used to choose α.** In the voice-only benchmark results, DEV is only reported.
+Historically, MOSS-Audio-4B-Instruct annotated 217 cleaned reference clips on four Modal L4 GPUs with zero failures. The Modal runner decodes with SoundFile and resamples for MOSS. Qwen2.5-3B-Instruct returned 217 valid replies. The committed hints and raw reports preserve those outputs.
 
-## Reproduce
+## Calibration and evaluation
+
+For every query, z-score the frozen voice and CLAP scores separately across the same candidate recordings. Rank by `α × voice + (1 − α) × text`. DEV selects the α that maximizes MRR for each seed and hint condition, sweeping 0–1 in steps of 0.01 and preferring the higher α on a tie. EVAL compares that fixed α with voice-only (1), text-only (0), and equal weighting (0.5). Tied candidate scores are ordered by clip ID.
+
+## Reproduce the results
+
+Run the following Bash commands from the repository root.
+
+### Regenerate the tables from committed reports
+
+Requires Python 3.11 or later. The summarizer uses the standard library. It checks all 15 DEV/EVAL pairs and writes Markdown and JSON. This example uses a temporary directory.
 
 ```bash
-modal run scripts/moss-acoustic-tag-generation/moss_modal.py --lake $LAKE     # from the repo root; ~minutes on 4 L4s
-cd demo
-OUT=results/fusion_calibration_qvim
-python scripts/build_qvim_hints.py --lake $LAKE --moss $OUT/moss_acoustic.json --out $OUT
-python scripts/qvim_calibration_manifests.py --lake $LAKE --audio-root $AUDIO_ROOT \
-    --hints $OUT/hints.csv --moss $OUT/moss_acoustic.json --out $OUT
-RUNS=$RUNS AUDIO_ROOT=$AUDIO_ROOT CLAP=/path/to/clap-htsat-unfused-snapshot WORK=/tmp/calib \
-    bash scripts/run_qvim_calibration.sh
-python scripts/summarize_qvim_calibration.py --dir $OUT
+HIST="$PWD/demo/results/fusion_calibration_qvim"
+TABLES="$(mktemp -d)"
+cp -R "$HIST/runs" "$TABLES/"
+PYTHONPATH="$PWD/demo/src" python -m vocalocate_demo.fusion_calibration.summarize_qvim_calibration \
+    --dir "$TABLES"
+cmp "$HIST/results.md" "$TABLES/results.md"
+cmp "$HIST/summary.json" "$TABLES/summary.json"
 ```
 
-`build_qvim_hints.py --combined-from $OUT/hints_moss.json` reuses the committed LLM sentences instead of
-loading the model. Rebuilt that way, `hints.csv` is byte-identical to the committed file. The 30
-calibration phases (5 hints × 3 seeds × validate/evaluate) took about an hour on an RTX 3070 Ti.
+### Prepare audio and models for scoring
+
+Install the packages in a Python 3.11+ virtual environment with an appropriate PyTorch build for your device.
+
+```bash
+python -m pip install -e ./pipeline -e './demo[text]' modal
+```
+
+Use the original cleaned QVIM lake, including the warehouse and silver audio, for a byte-level replay. To build a lake for a fresh run, extract `DEVDataset.zip` and `EVALDataset.zip` from [MR20VI][qvim] and ingest both sets into the same lake. A macOS rebuild reproduced the published hint and manifest entries, with machine-specific path prefixes, but reproduced the recorded WAV hashes for only 84 of 217 references.
+
+```bash
+LAKE=/absolute/path/to/lake
+AUDIO_ROOT="$(dirname "$LAKE")"
+vocalocate-pipeline --lake "$LAKE" ingest-dataset --source qvim_dev --path /path/to/DEVUpdatedDataset
+vocalocate-pipeline --lake "$LAKE" ingest-dataset --source qvim_eval --path /path/to/EVALCheck2
+```
+
+Obtain the original `shared.pt` for each seed from the project’s training artifacts. The [VimSketch recipe](../../README.md#replicating-the-winners-data-and-protocol-vimsketch-qvim-dev-and-qvim-eval) writes them under `models/vimsketch/recipe-<seed>/`. With access to the original Modal volume, download them as shown below. Check their SHA-256 against the recorded values before scoring.
+
+```bash
+RUNS=/absolute/path/to/models/vimsketch
+for seed in 490 491 492; do
+    mkdir -p "$RUNS/recipe-$seed"
+    modal volume get vocalocate-vim "/models/vimsketch/recipe-$seed/shared.pt" \
+        "$RUNS/recipe-$seed/shared.pt"
+done
+shasum -a 256 "$RUNS"/recipe-{490,491,492}/shared.pt
+```
+
+| Seed | Checkpoint SHA-256 |
+| --- | --- |
+| 490 | `4ebb6485c71fedc7717e444d2b39f16a284d339898493e5ab3447913a35e770b` |
+| 491 | `cd3b90820b3dc21c3cdd58fc3b328f763cb83281842a63b83abc10e5a517d7a9` |
+| 492 | `5b29595b9fe136a29cd85b88b06797ed9c5a5a640b358c105f480e9ae278a3ce` |
+
+Use the following CLAP model, tokenizer, and feature extractor files. The historical aggregate asset SHA-256 is `505a9d5c1914cb8e61d27b0dc47590d355ade367bc58aa52720ef53a476bb686`. The phase reports record the actual CLAP and checkpoint hashes used.
+
+```bash
+CLAP_CACHE="$(mktemp -d)"
+CLAP="$(hf download laion/clap-htsat-unfused --revision 8fa0f1c6d0433df6e97c127f64b2a1d6c0dcda8a \
+    --cache-dir "$CLAP_CACHE" \
+    config.json merges.txt preprocessor_config.json pytorch_model.bin \
+    special_tokens_map.json tokenizer.json tokenizer_config.json vocab.json)"
+```
+
+### Reuse the committed hints
+
+This path skips MOSS and Qwen inference. With the QVIM lake, it regenerates the hints and manifests and prepares a separate directory for scores and reports.
+
+```bash
+HIST="$PWD/demo/results/fusion_calibration_qvim"
+OUT="$(mktemp -d)"
+WORK="$OUT/cache"
+cp "$HIST/cross_split_exclusions.csv" "$OUT/"
+cp "$HIST/moss_acoustic.json" "$OUT/"
+python -m vocalocate_demo.fusion_calibration.build_qvim_hints \
+    --lake "$LAKE" --moss "$OUT/moss_acoustic.json" --out "$OUT" \
+    --combined-from "$HIST/hints_moss.json"
+cmp "$HIST/hints.csv" "$OUT/hints.csv"
+```
+
+### Regenerate model hints
+
+Start with a fresh output directory. Authenticate with Modal and run the MOSS GPU entry point. The image checks out MOSS-Audio at `66326e6e0db34f036c86a76ba005efa4830c69dd` and loads the model and processor at `3d06de33e750be89cf13630274d90fcee81d128f`. The historical annotation took minutes on four L4 GPUs.
+
+```bash
+HIST="$PWD/demo/results/fusion_calibration_qvim"
+OUT="$(mktemp -d)"
+WORK="$OUT/cache"
+cp "$HIST/cross_split_exclusions.csv" "$OUT/"
+modal run demo/modal/moss_modal.py --lake "$LAKE" --out "$OUT/moss_acoustic.json"
+python -m vocalocate_demo.fusion_calibration.build_qvim_hints \
+    --lake "$LAKE" --moss "$OUT/moss_acoustic.json" --out "$OUT" --device cuda
+```
+
+The Qwen tokenizer and model use the verified forward pin `aa8e72537993ba99e69dfaafa59ed015b17504d1`. The original runner's Qwen revision is absent from the committed metadata and could not be recovered from the available cache or logs. Reuse the committed hints to reproduce the original sentences.
+
+For acoustic annotation of a local audio folder, install the same [MOSS-Audio source revision][moss] in your environment and run `python -m vocalocate_demo.fusion_calibration.moss --help`.
+
+### Export and score
+
+Run this after either hint path. The 30 validation and evaluation phases took about an hour on an RTX 3070 Ti. The wrapper defaults to CUDA and accepts `DEVICE=cpu` for a CPU run. New output includes the two manifests, seeded phase reports with input hashes, a runtime version record, and the regenerated tables. The annotations and hints record their own model revisions, prompt hashes, and generation settings where available.
+
+```bash
+python -m vocalocate_demo.fusion_calibration.qvim_calibration_manifests \
+    --lake "$LAKE" --audio-root "$AUDIO_ROOT" --hints "$OUT/hints.csv" \
+    --moss "$OUT/moss_acoustic.json" --out "$OUT"
+RUNS="$RUNS" AUDIO_ROOT="$AUDIO_ROOT" CLAP="$CLAP" OUT="$OUT" WORK="$WORK" \
+    bash demo/scripts/run_qvim_calibration.sh
+python -m vocalocate_demo.fusion_calibration.summarize_qvim_calibration --dir "$OUT"
+```
+
+For other datasets, use `python -m vocalocate_demo.fusion_calibration.calibrate_fusion validate --help` and the equivalent `evaluate --help`. The query manifest links each imitation and text hint to an exact target ID and recording group. The reference manifest supplies those target IDs, their paths, categories, and split labels. Use relative audio paths, disjoint recording groups, the same models and exclusions for both phases, and the validation report and its selected α for evaluation. An optional `--training-inventory` audits overlap using recording IDs or audio hashes.
+
+## Metrics and results
+
+**MRR** averages the reciprocal rank of the exact target. **R@1/5/10** is the fraction of queries whose exact target appears within the first 1, 5, or 10 results. **Top-1 category accuracy** checks the first result's category. **Category precision@20** is the fraction of the first 20 results from the target's class. **Within-category MRR** averages reciprocal ranks within the target's class and requires at least two candidates there. The 95% paired intervals resample whole target recordings, with all their imitations and the same draw for both methods, 1,000 times per seed.
+
+EVAL three-seed mean MRR and R@5 are shown in each metric cell.
+
+| Hint | Text-only | Equal fusion | Mean DEV α | Calibrated fusion |
+| --- | ---: | ---: | ---: | ---: |
+| Category | 0.411 / 0.765 | 0.514 / 0.800 | 0.47 | 0.513 / 0.814 |
+| Literal description | 0.536 / 0.861 | 0.564 / 0.831 | 0.42 | 0.572 / 0.860 |
+| Acoustic | 0.184 / 0.283 | 0.377 / 0.601 | 0.68 | 0.391 / 0.612 |
+| Literal + acoustic | 0.490 / 0.795 | 0.560 / 0.816 | 0.34 | 0.560 / 0.846 |
+| Natural language | 0.481 / 0.806 | 0.541 / 0.830 | 0.41 | 0.546 / 0.863 |
+
+Voice-only scored 0.346 MRR and 0.521 R@5. Calibrated fusion improved both metrics over voice-only for each hint in all three seeds. With category hints, top-1 category accuracy was 95.9% for text and 49.1% for voice. Within-category MRR was 0.602 for voice and 0.456 for text. Acoustic fusion improved MRR by 0.045 over voice-only. On seed 492, the natural-language α of 0.40 improved MRR from 0.532 to 0.548 and R@5 from 83.5% to 86.8% versus equal fusion. See the [generated table](results.md) and [machine-readable summary](summary.json).
+
+## Limitations
+
+- The hints describe the target recordings. They may overstate performance for hints provided by users.
+- CLAP may have encountered QVIM's Freesound-derived audio. The historical reports mark the training-overlap audit as unperformed.
+- Some acoustic tags contain source terms. The top-20 category precision is constrained by small candidate pools, with about five or six sounds per category.
+- The fusion run cleans the lake audio a second time. This accounts for a small difference between the Section 4.1 voice-only result and this benchmark.
+
+[74]: https://github.com/UofT-CSC490-F2026/VocaLocate/pull/74
+[76]: https://github.com/UofT-CSC490-F2026/VocaLocate/pull/76
+[82]: https://github.com/UofT-CSC490-F2026/VocaLocate/pull/82
+[moss]: https://github.com/OpenMOSS/MOSS-Audio/tree/66326e6e0db34f036c86a76ba005efa4830c69dd
+[qvim]: https://zenodo.org/records/17453307

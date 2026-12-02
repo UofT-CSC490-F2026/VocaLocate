@@ -4,18 +4,16 @@
 Input audio folders are searched recursively. The bundled prompt asks MOSS to
 describe audible acoustic characteristics and return up to five keywords.
 Each recording is analyzed once and the explicit keyword field is parsed.
-Add --html-report PATH for a human-review report. Pipeline code can import the
-inference functions directly.
+Pipeline code can import the inference functions directly, or run this module
+as a terminal command with ``python -m vocalocate_demo.fusion_calibration.moss``.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import math
 import os
 import re
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 # Identifies the MOSS model weights and configurations to pull from HF
@@ -25,6 +23,7 @@ MODEL_ID = "OpenMOSS-Team/MOSS-Audio-4B-Instruct"
 EXTENSIONS = {".wav", ".flac", ".aiff", ".aif", ".ogg", ".mp3"}
 
 DEFAULT_PROMPT_FILE = Path(__file__).resolve().parent / "prompts" / "acoustic_keyword_gen_instruction.txt"
+MODEL_REVISION = "3d06de33e750be89cf13630274d90fcee81d128f"
 
 
 def load_prompt(path: Path | str | None = None, *, text: str | None = None) -> str:
@@ -131,7 +130,7 @@ def huggingface_auth_kwargs() -> dict[str, str]:
     return {"token": token} if token else {}
 
 
-def load_runtime(model_id: str, requested_device: str):
+def load_runtime(model_id: str, requested_device: str, revision: str | None = None):
     """Import the installed MOSS package and download/reuse cached HF weights."""
     import torch
     try:
@@ -140,23 +139,31 @@ def load_runtime(model_id: str, requested_device: str):
     except ImportError as exc:
         raise ImportError(
             "MOSS-Audio or its runtime dependencies are unavailable. Activate your "
-            "MOSS environment and install the MOSS-Audio package; see README.md. "
+            "MOSS environment and install the pinned MOSS-Audio package; see the "
+            "fusion calibration guide in demo/results/fusion_calibration_qvim/README.md. "
             f"Original import error: {exc}"
         ) from exc
 
     device = select_device(torch, requested_device)
+    revision = revision or (MODEL_REVISION if model_id == MODEL_ID else None)
     # Pipeline authentication step: inject HF_TOKEN into the job environment.
     auth_kwargs = huggingface_auth_kwargs()
     print(f"Loading {model_id} on {device}. First use downloads the model.", flush=True)
+    model_kwargs = {
+        "trust_remote_code": True,
+        "dtype": torch.float32 if device == "cpu" else "auto",
+        "device_map": device,
+        **auth_kwargs,
+    }
+    if revision:
+        model_kwargs["revision"] = revision
     model = MossAudioModel.from_pretrained(
-        model_id, trust_remote_code=True,
-        dtype=torch.float32 if device == "cpu" else "auto", device_map=device,
-        **auth_kwargs,
+        model_id, **model_kwargs,
     ).eval()
-    processor = MossAudioProcessor.from_pretrained(
-        model_id, trust_remote_code=True, enable_time_marker=True,
-        **auth_kwargs,
-    )
+    processor_kwargs = {"trust_remote_code": True, "enable_time_marker": True, **auth_kwargs}
+    if revision:
+        processor_kwargs["revision"] = revision
+    processor = MossAudioProcessor.from_pretrained(model_id, **processor_kwargs)
     return model, processor, torch
 
 
@@ -207,20 +214,13 @@ def main(argv=None) -> int:
     prompts.add_argument("--prompt", help="Complete inline prompt, including output-format instructions")
     prompts.add_argument("--prompt-file", type=Path,
                          help=f"Complete UTF-8 prompt file; default: bundled prompts/{DEFAULT_PROMPT_FILE.name}")
-    output = parser.add_mutually_exclusive_group()
-    output.add_argument("--html-report", type=Path, metavar="PATH",
-                        help="Generate an HTML review report at PATH, e.g. reports/review.html; relative paths resolve beside this script")
-    # Preserve previous local commands while keeping the current CLI concise.
-    output.add_argument("--output-name", dest="html_report", type=Path,
-                        help=argparse.SUPPRESS)
-    output.add_argument("--no-report", action="store_true",
-                        help=argparse.SUPPRESS)
     parser.add_argument("--model", default=MODEL_ID, help="Hugging Face ID or local model directory")
+    parser.add_argument("--model-revision", default=None,
+                        help="Optional immutable Hugging Face commit; the official MOSS model is pinned by default")
     parser.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
     parser.add_argument("--max-seconds", type=float, default=None,
                         help="Optionally analyze only the first N seconds; default: entire recording")
     parser.add_argument("--limit", type=int, default=0, help="Process first N files; 0 means all")
-    parser.add_argument("--overwrite", action="store_true", help="Replace existing output")
     args = parser.parse_args(argv)
     if (args.max_seconds is not None and (not math.isfinite(args.max_seconds) or args.max_seconds <= 0)) or args.limit < 0:
         parser.error("--max-seconds must be positive and finite; --limit must be nonnegative")
@@ -232,49 +232,21 @@ def main(argv=None) -> int:
         if not files:
             raise ValueError("No supported audio files found")
         prompt = load_prompt(args.prompt_file, text=args.prompt)
-        report = None
-        if args.html_report is not None:
-            # Human review is optional; pipeline imports do not depend on HTML code.
-            from html_report import report_path, write_html_report
-
-            report = report_path(args.html_report)
-            if report.exists() and not args.overwrite:
-                raise ValueError(f"Report exists: {report}; choose another report path or use --overwrite")
         model_id = str(Path(args.model).expanduser()) if args.model.startswith("~") else args.model
-        model, processor, torch = load_runtime(model_id, args.device)
-        if report is not None:
-            report.parent.mkdir(parents=True, exist_ok=True)
-        records = []
+        model, processor, torch = load_runtime(model_id, args.device, revision=args.model_revision)
         failures = 0
-        try:
-            for index, path in enumerate(files, 1):
-                record = {"file": str(path), "source_key": path.relative_to(folder).as_posix(),
-                          "model": model_id, "prompt": prompt,
-                          "generated_at": datetime.now(timezone.utc).isoformat(),
-                          "max_seconds": args.max_seconds}
-                try:
-                    with path.open("rb") as audio_file:
-                        record["file_sha256"] = hashlib.file_digest(audio_file, "sha256").hexdigest()
-                    record.update(generate_annotation(
-                        path, prompt, args.max_seconds, model, processor, torch,
-                    ))
-                except Exception as exc:
-                    record.update(status="fail", tags=[], error=f"{type(exc).__name__}: {exc}")
-                if report is not None:
-                    records.append(record)
-                failures += record["status"] != "success"
-                print(f"[{index}/{len(files)}] {record['source_key']}: {record['status']} "
-                      f"Acoustic keywords: {', '.join(record.get('tags', [])) or '—'}", flush=True)
-                if record.get("error"):
-                    print(f"  {record['error']}", flush=True)
-        finally:
-            # Save completed rows even if a later file is interrupted with Ctrl+C.
-            if report is not None:
-                write_html_report(records, report)
-        if report is not None:
-            print(f"Review report: {report}; {failures} file(s) failed.")
-        else:
-            print(f"Processed {len(files)} file(s); {failures} failed.")
+        for index, path in enumerate(files, 1):
+            source_key = path.relative_to(folder).as_posix()
+            try:
+                record = generate_annotation(path, prompt, args.max_seconds, model, processor, torch)
+            except Exception as exc:
+                record = {"status": "fail", "tags": [], "error": f"{type(exc).__name__}: {exc}"}
+            failures += record["status"] != "success"
+            print(f"[{index}/{len(files)}] {source_key}: {record['status']} "
+                  f"Acoustic keywords: {', '.join(record.get('tags', [])) or '—'}", flush=True)
+            if record.get("error"):
+                print(f"  {record['error']}", flush=True)
+        print(f"Processed {len(files)} file(s); {failures} failed.")
         return 1 if failures else 0
     except (OSError, ValueError, ImportError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

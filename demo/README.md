@@ -1,5 +1,7 @@
 # VocaLocate demos: semi-hard negative mining
 
+For the voice and text benchmark, see the [QVIM fusion guide](results/fusion_calibration_qvim/README.md).
+
 Two working versions of VocaLocate from the "Semi-Hard Negative Mining Approach"
 table in *Project Feature - List to Confirm*, built on top of the A2 data
 pipeline in [`../pipeline`](../pipeline):
@@ -990,10 +992,7 @@ any source already in a lake. For example, VimSketch after
 
 ## Offline fusion calibration
 
-With the demo's `text` dependencies installed, run
-`python -m vocalocate_demo.fusion_calibration.calibrate_fusion` to select a voice/text weight on validation recordings and evaluate it on held-out recordings.
-Both phases use a saved voice checkpoint and a local CLAP snapshot directory.
-See the [calibration guide](src/vocalocate_demo/fusion_calibration/README.md) for the manifest requirements and commands.
+The [QVIM fusion guide](results/fusion_calibration_qvim/README.md#reproduce-the-results) explains how to prepare manifests, select the voice weight on validation recordings, and evaluate it on held-out recordings.
 
 ## Results
 

@@ -10,6 +10,9 @@ imitating it with their voice ("pshhh", "bonk"), optionally adding a short text 
 the search model, the AWS infrastructure that runs it, and the model experiments and local search
 app built on top.
 
+The [QVIM fusion guide](demo/results/fusion_calibration_qvim/README.md) covers text hints,
+voice-weight calibration, held-out results, and how to reproduce the experiment.
+
 ## Non-functional requirements
 
 | Requirement | Target | How it is met or checked |
