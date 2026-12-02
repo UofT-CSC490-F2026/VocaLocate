@@ -1,4 +1,4 @@
-"""scripts/install_windows.ps1: valid PowerShell, and the early checks that run before anything is written.
+"""scripts/install_windows.ps1: valid PowerShell, and the checks that run before anything is written.
 
 The full install (venv, wheels, Start-menu shortcut) is run by hand; these tests only guard against
 syntax errors and the up-front checks on -Wheels and the Python version. Every case points
@@ -38,13 +38,13 @@ def wheels(tmp_path):
 
 
 def fake_python(tmp_path, version):
-    """An executable that answers the installer's version probe like a Python `version` would."""
+    """A fake interpreter that prints `version` (as "major.minor") for the installer's version probe."""
     if sys.platform == "win32":
         exe = tmp_path / "python.cmd"
-        exe.write_text(f"@echo off\r\necho {version}\r\necho {exe}\r\n")
+        exe.write_text(f"@echo off\necho {version}\n")
     else:
         exe = tmp_path / "python"
-        exe.write_text(f"#!/bin/sh\necho {version}\necho {exe}\n")
+        exe.write_text(f"#!/bin/sh\necho {version}\n")
         exe.chmod(0o755)
     return exe
 

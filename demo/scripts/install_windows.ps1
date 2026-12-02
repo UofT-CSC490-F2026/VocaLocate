@@ -38,14 +38,14 @@ if (-not $demo) { $missing += "vocalocate_demo-*.whl" }
 if ($missing.Count -gt 0) { Stop-Install "no $($missing -join ' or ') in '$Wheels'. $buildHint" }
 
 # -- Python 3.11+ ----------------------------------------------------------------------------------
-# Returns @{Version; Exe} for a Python command, or $null if it does not run.
-function Get-PythonInfo([string]$exe, [string[]]$pre) {
-    try { $out = @(& $exe @pre -c "import sys; print('%d.%d' % sys.version_info[:2]); print(sys.executable)" 2>$null) }
+# Returns the [version] of a Python command, or $null if it does not run.
+function Get-PythonVersion([string]$exe, [string[]]$pre) {
+    try { $out = @(& $exe @pre -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null) }
     catch { return $null }
-    if ($LASTEXITCODE -ne 0 -or $out.Count -lt 2) { return $null }
+    if ($LASTEXITCODE -ne 0 -or $out.Count -lt 1) { return $null }
     $version = $null
     if (-not [version]::TryParse(([string]$out[0]).Trim(), [ref]$version)) { return $null }
-    return @{ Version = $version; Exe = ([string]$out[1]).Trim() }
+    return $version
 }
 if ($Python) { $tries = @(@{ Exe = $Python; Pre = @() }) }
 else { $tries = @(@{ Exe = "python"; Pre = @() }, @{ Exe = "py"; Pre = @("-3") }) }
@@ -53,23 +53,23 @@ $found = $null
 $seen = @()
 foreach ($t in $tries) {
     $name = (@($t.Exe) + $t.Pre) -join " "
-    $info = Get-PythonInfo $t.Exe $t.Pre
-    if (-not $info) { $seen += "'$name' did not run"; continue }
-    if ($info.Version -ge [version]"3.11") { $found = $info; break }
-    $seen += "'$name' is Python $($info.Version)"
+    $version = Get-PythonVersion $t.Exe $t.Pre
+    if (-not $version) { $seen += "'$name' did not run"; continue }
+    if ($version -ge [version]"3.11") { $found = $t; break }
+    $seen += "'$name' is Python $version"
 }
 if (-not $found) {
     Stop-Install ("VocaLocate needs Python 3.11 or newer, but $($seen -join ' and '). Install Python 3.12 from " +
         "python.org and pass -Python with its path, e.g. the output of:  py -3.12 -c `"import sys; print(sys.executable)`"")
 }
-$Python = $found.Exe
 
 $homeDir = Join-Path $env:LOCALAPPDATA "VocaLocate"
 $venv = Join-Path $homeDir "venv"
 New-Item -ItemType Directory -Force $homeDir | Out-Null
 if (-not (Test-Path "$venv\Scripts\python.exe")) {
-    & $Python -m venv --system-site-packages $venv
-    if ($LASTEXITCODE -ne 0) { Stop-Install "creating the venv in $venv with $Python failed; see the message above." }
+    $pyPre = $found.Pre
+    & $found.Exe @pyPre -m venv --system-site-packages $venv
+    if ($LASTEXITCODE -ne 0) { Stop-Install "creating the venv in $venv with $($found.Exe) failed; see the message above." }
 }
 $py = "$venv\Scripts\python.exe"
 & $py -m pip install -q --disable-pip-version-check --force-reinstall --no-deps $pipeline.FullName $demo.FullName
