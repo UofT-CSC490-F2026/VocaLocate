@@ -161,6 +161,184 @@ model present in the order `shared`, `metadata` (B), `retrieval` (A), `baseline`
 default, so a recipe folder opens on the shared model. The lake only holds the user's library
 index, so it can be a fresh folder.
 
+## Latency
+
+People judge a search box against Spotlight, so we measure the query path the app actually runs:
+`AppState.search` and the HTTP handler around it. Every search response now carries a `timings`
+field with server-side milliseconds per stage (APP_CONTRACT.md). The app shows it as the tooltip
+on the "… ms" in the results summary. `vocalocate-demo latency` drives a real index through every
+scenario a user hits and reports p50/p95/p99/mean per stage:
+
+```powershell
+$env:PYTHONPATH = "demo/src;pipeline"
+vocalocate-demo latency --workdir <scratch> --library <ESC-50>/audio `
+    --queries <qvim-dev>/DEVUpdatedDataset/Queries --model runs_vim/models/vimsketch/recipe-492/shared.pt `
+    --text --device cpu --out demo/results/latency/after-cpu   # --device cuda for the GPU column
+```
+
+**What it runs.**
+* The library is ESC-50 (2,000 real 5-second clips), indexed into a fresh scratch lake with the
+  app's model (shared encoder, VimSketch seed 492).
+* The queries are 20 QVIM DEV imitations spread over its categories. There are 30 repeats per
+  scenario and k = 10.
+* Scenarios:
+  * cold voice: the first query after the model loads.
+  * warm voice: a new recording each time.
+  * first hint: the first text hint on a freshly indexed library.
+  * new hint: the same recording with a different hint each time. This is what typing does.
+  * repeated hint: the same recording and hint again.
+  * HTTP: the warm voice and repeated hint scenarios through the real handler and socket.
+  * load: 1, 4 and 8 concurrent HTTP clients, 48 warm voice searches per level.
+* Libraries of 1k, 10k and 100k clips are **synthetic**. The real SFX and CLAP vectors are tiled,
+  jittered with N(0, 0.01²) noise and re-normalised, then registered in the scratch lake and
+  warehouse like a real library. So the text path does the real Parquet and warehouse work, but
+  nothing is re-embedded.
+
+**Results.**
+* All results are in [`results/latency/`](results/latency): `before-cpu`, `after-cpu`,
+  `after-cuda` (JSON and markdown) and `query_encoder` (the ONNX and quantisation study).
+* **Before** is commit `cda5d70` (now `a402a90` after rebasing on main): the timings
+  instrumentation only, with no behaviour change.
+* Hardware: an i9-12900H laptop (6P+8E cores, 20 threads), Windows 11, torch 2.11 with 14
+  intra-op threads, onnxruntime 1.31, and an RTX 3070 Ti Laptop GPU for the CUDA column.
+* Unless noted, each search ran alone (concurrency 1). Other jobs, including other workstreams' test
+  runs, shared the machine, and the load changed between runs. Across four AFTER runs of nearly the same
+  code, warm voice p50 ranged from 17.8 to 35 ms and the CLAP text forward (`text_embed`) from 20.8 to
+  88 ms. BEFORE and the final AFTER also ran under different background load. Stages that changed by
+  2x or more (most here change 3x to 3000x) are real; smaller differences may not be.
+
+**Budget, and where we stand.** The course audit asked for the first and third targets (warm voice
+p95 < 150 ms end to end on a laptop CPU, typed-text p95 < 50 ms) after a first AFTER run existed. We
+added the other four. "p95" is over 30
+searches, or 48 for the load rows.
+
+| Target (laptop CPU unless noted) | Before | After | Met? |
+|---|---|---|---|
+| Warm voice search, end to end over HTTP, 1 client: p95 < 150 ms | 193 ms | **75 ms** | yes |
+| Re-rank with a hint already used (typing back and forth), over HTTP: p95 < 50 ms | 30 ms | **21 ms** | yes |
+| A new hint (typing a new word, server side): p95 < 50 ms | 510 ms | **120 ms** (30.6 ms in an earlier AFTER run at `7f8a1f0` on a quieter machine, not in the committed results; 46 ms on the GPU) | CPU no, GPU yes |
+| First hint after a library is indexed: < 1 s | **411 s** | **140 ms** (once the background CLAP precompute has finished, 366-460 s on the CPU; a hint sent during it gets voice-only results with `text_ignored`) | yes |
+| Warm voice over HTTP with 4 concurrent clients: p95 < 150 ms | (not measured) | **104 ms** | yes |
+| Warm voice over HTTP with 8 concurrent clients: p95 < 150 ms | (not measured) | **187 ms** | no (CPU saturated) |
+
+What a new hint still costs is CLAP's text forward: one 12-layer transformer pass, 20 ms on an idle
+CPU and 60-90 ms in the final run, while other jobs were using the machine. The cache makes every
+hint after the first free (`repeated hint`). Getting under 50 ms on a busy CPU would take a
+smaller or quantised text tower, or ONNX for CLAP's text encoder as well (not done).
+
+**Before → after, p50 / p95 ms** (server side, from `timings.total`, except the HTTP rows, which are
+client-side round trips; GPU = `--device cuda`, run at `729a2b7`):
+
+| Scenario | Library | Before (CPU) | After (CPU) | After (GPU) |
+|---|---|---|---|---|
+| cold voice (first query after load, n = 1) | 2,000 | 81.5 | 33.2 | 56.0 |
+| warm voice | 2,000 | 69.8 / 97.7 | **25.9 / 33.6** | 38.3 / 46.5 |
+| first hint (n = 1) | 2,000 | **411,016** | **139.9** | 83.2 |
+| new hint (same recording) | 2,000 | 455.2 / 510.1 | 90.6 / 120.1 | 34.2 / 46.2 |
+| repeated hint | 2,000 | 2.0 / 2.2 | 1.6 / 1.8 | 1.1 / 1.6 |
+| HTTP warm voice | 2,000 | 138.9 / 192.9 | **41.2 / 75.4** | 93.7 / 139.8 |
+| HTTP repeated hint | 2,000 | 10.0 / 29.5 | 11.5 / 21.2 | 8.9 / 41.9 |
+| voice (query cached) | 1,000 (synthetic) | 1.3 / 1.5 | 0.8 / 0.9 | 0.8 / 0.8 |
+| new hint | 1,000 (synthetic) | 302.3 / 325.1 | 1.4 / 1.5 | 1.1 / 1.3 |
+| voice (query cached) | 10,000 (synthetic) | 5.6 / 5.9 | 1.9 / 9.3 | 1.6 / 1.7 |
+| new hint | 10,000 (synthetic) | 1,602 / 1,770 | 3.3 / 4.4 | 2.7 / 2.9 |
+| voice (query cached) | 100,000 (synthetic) | 45.1 / 58.3 | **12.3 / 13.6** | 9.1 / 10.5 |
+| new hint | 100,000 (synthetic) | 9,881 / 13,961 | **20.2 / 24.4** | 15.9 / 17.7 |
+
+* **Synthetic sizes.** At those sizes the recording's embedding is cached, so the rows time
+  ranking and the text path. Their new hints reuse a cached text embedding (the hint strings
+  repeat across sizes), so they time the library side: Parquet, warehouse and the matrix product.
+* **p95 of "repeated hint" at 1k/10k/100k (in the JSON).** It includes the first use of that hint
+  on the index: 6.8 s before and 17 ms after at 100k.
+
+**Where a warm voice query's time goes, p50 / p95 ms (CPU):**
+
+| Stage | Before | After |
+|---|---|---|
+| write temp file → **decode from memory** | 2.0 / 2.8 | 0.6 / 1.3 |
+| clean (decode before; trim, resample to 32 kHz, loudness) | 23.6 / 30.3 | 10.9 / 13.9 |
+| log-mel | 2.3 / 6.9 | 2.7 / 5.9 |
+| encode (PyTorch → **ONNX Runtime**) | 37.7 / 60.0 | 10.7 / 12.2 |
+| rank (scores, fusion, top-k) | 0.7 / 0.9 | 0.6 / 0.9 |
+| annotate (path→position dict + 2nd matmul → none) | 0.9 / 1.0 | 0.1 / 0.2 |
+| **total** | **69.8 / 97.7** | **25.9 / 33.6** |
+
+For a new hint, the per-hint warehouse query (p50/p95 42/49 ms) and Parquet re-read/rewrite
+(332/380 ms) are gone.
+What remains is the CLAP text forward (`text_embed`) plus a 0.5 ms (N × 512) product.
+
+**Load: concurrent HTTP clients sending warm voice searches** (after, CPU, 48 requests per level):
+
+| Clients | QPS | p50 ms | p95 ms | p99 ms |
+|---|---|---|---|---|
+| 1 | 23.7 | 41.4 | 47.4 | 65.5 |
+| 4 | 53.5 | 68.1 | 103.8 | 130.0 |
+| 8 | 57.8 | 133.5 | 186.9 | 217.4 |
+
+Throughput levels off at about 55-60 QPS from 4 clients up. Each search already uses several
+cores (ONNX Runtime's and numpy's thread pools), so with 8 clients requests just share the CPU and
+p95 roughly doubles. A desktop app serves one person, so the 1-client row is the realistic one.
+
+**What changed** (each is measured above):
+1. **CLAP audio embeddings at index time** (`AppState.warm_text`). Each library's CLAP matrix is
+   built after indexing (after the indexing lock is released, so other libraries keep indexing, and
+   abandoned if the library is deleted or re-indexed meanwhile) and again once CLAP loads, not on the
+   first hint. It runs in the background
+   (CPU 366-460 s for 2,000 clips, GPU 255 s). Decoding and resampling the files to 48 kHz on the CPU
+   limits the GPU here. A hint sent during the build gets voice-only results with `text_ignored`
+   instead of waiting minutes.
+2. **In-memory CLAP matrices and text embeddings.** The matrix is kept on the `LibraryIndex`, shared
+   between a library's model indexes and carried over to an unchanged re-scan when the clip lists
+   match. Text embeddings are cached per hint string on the scorer.
+3. **One pass for voice search.** One matmul, `argpartition` top-k with a deterministic tie order,
+   and `id` / `voice_score` on each hit, so `AppState.search` no longer rebuilds a path→position dict
+   or recomputes the product.
+4. **ONNX Runtime query encoder** (`ort.py`, details below), plus a dummy forward at model load.
+5. **No temp file.** The recording is decoded from memory. Writing, reopening and deleting a fresh
+   temp file on Windows cost about 13-15 ms per query (the before `clean` includes that read).
+6. **CLAP text warm-up** after the matrices are built, and **ONNX Runtime threads that sleep
+   instead of spin**. Spinning ORT threads made the first CLAP text forward take 579 ms instead of
+   65 ms (isolated with a probe). That was the last big piece of the first-hint latency.
+
+**ONNX and quantisation verdict** for the imitation encoder ([`results/latency/query_encoder`](results/latency/query_encoder),
+[`scripts/query_encoder_eval.py`](scripts/query_encoder_eval.py)). Batch 1 on the CPU at the default
+14 threads, QVIM DEV test split, library vectors from the PyTorch SFX tower. p50 is the study's first
+pass; its second pass (in brackets) ran under heavy background load and was slower for every variant:
+
+| Variant | p50 ms | MRR | Cosine vs PyTorch (min) | Same top-10 |
+|---|---|---|---|---|
+| PyTorch fp32, `no_grad` (before) | 27.2 (75.8) | 0.2825 | 1 | 100% |
+| PyTorch `inference_mode` | same within noise | 0.2825 | 1.000000 | 100% |
+| **ONNX Runtime fp32 (adopted)** | **5.6 (17.6)** | **0.2825** | **1.000000** | **100%** |
+| PyTorch dynamic int8 (Linear layers) | about 10% slower | 0.2825 | 0.9991 | **56%** (rejected) |
+| PyTorch fp32 on the RTX 3070 Ti | 14.0 (16.4), first forward 0.85 s | – | – | – |
+
+* **ONNX Runtime.** About 4x faster, with identical rankings. The study table above used a
+  features-only export. The export the app ships (`ort.query_encoder`, the full tower) was checked
+  separately on all 969 QVIM DEV test queries: MRR 0.2825 for both, min cosine 1.000000 and the
+  same top-10 for every query
+  ([`app_export_gate.json`](results/latency/query_encoder/app_export_gate.json)). The app exports the tower once per
+  model (its version and weights), checks it against PyTorch at load and falls back to PyTorch if anything fails. It
+  is CPU only and optional (`pip install onnxruntime`; `VOCALOCATE_ORT=0` turns it off).
+* **int8.** MobileNet's Linear layers are its squeeze-excitation gates, so quantising them moved
+  44% of top-10 lists even though MRR stayed the same. ONNX Runtime int8 needs the `onnx` package,
+  which isn't installed, so it was not tried.
+* **GPU.** It does not speed up the batch-1 query path. Over HTTP, the encode took 66 ms, apparently CUDA
+  per-thread set-up in each new handler thread. It does speed up CLAP text (34 vs 90 ms) and the index-time
+  precompute, so the desktop app's CPU default stays.
+
+**No ANN index.** Brute-force scoring over 960-d float32 vectors costs 12 ms at 100k clips. That is
+a memory-bound scan of 384 MB, and it grows linearly: about 120 ms at 1M. The rest of a warm query is
+about 25 ms, so ranking only catches up with it at about 200k clips. Personal SFX libraries are
+thousands to tens of thousands of clips (0.8-1.9 ms here). Past about 200k, the first steps would
+be float16 vectors (half the bandwidth), then IVF/HNSW.
+
+**Not done.** `clean` (11 ms) is now the largest voice stage. It is mostly scipy's `resample_poly`
+from 44.1 to 32 kHz, which redesigns the same FIR filter on every call (about 1 ms, A5 Part 1).
+A faster resampler would change the samples and the features. The UI also re-sends the whole
+recording, base64-encoded, when only the hint changes (about 10 ms of the 11.5 ms HTTP repeated
+hint). Sending a query id instead would remove that.
+
 ## Real data: Vocal Imitation Set, QVIM DEV and CAPTDURE
 
 The synthetic set is too small and too unlike real audio to settle the mining question (see Results).
@@ -354,7 +532,8 @@ as above.
 
 **Training data.**
 - [VimSketch](https://doi.org/10.5281/zenodo.2596911), the data the challenge baseline and the
-  winners trained on. It holds 542 sounds and 12,453 imitations, 13–37 per sound.
+  winners trained on. It holds 542 sounds and 12,453 imitations, 13–37 per sound (counted in the
+  release's `references/` and `vocal_imitations/` folders; the A1 and A2 write-ups quote 12,543).
 - [VocalSketch 1.1.2](https://doi.org/10.5281/zenodo.1251982)'s 9,553 excluded takes, as
   `unpaired_imitation` clips. Each one is linked to the sound it imitates.
 - One reference was rejected as too short (a clock tick), so its 17 imitations have no pair.
@@ -377,7 +556,7 @@ as above.
   (`v_cross_source_duplicates`). The one cross-set duplicate is `Whip06.wav`, a reference that
   appears in both DEV and EVAL.
 
-**Runs.** The seven runs above, plus two more:
+**Runs.** Six of the seven runs above (all but `excluded_noaug`), plus two more, so 8 runs:
 - `excluded_same`, the paper's exact rule for C ("same-class negatives when available, random
   otherwise"). It uses the anchor sound's own rejected takes, or random ones for the sounds that
   have none.
@@ -429,6 +608,13 @@ Mean ± std over 3 seeds; Δ is versus `shared`, with the number of seeds on whi
 The challenge was ranked by the listening test, not by MRR. The winners chose their checkpoint on
 DEV.
 
+**Two sets of DEV reference numbers appear in this README.** Rounds 2 and 3 (and the `benchmark`
+command's printout, `QVIM_DEV_PUBLISHED` in `experiment.py`) compare to the development-set scores
+quoted in A2: random 0.044, MobileNetV3 baseline 0.273, winner 0.293. Round 4 and the model choice
+compare to the official results table above: baseline 0.282 / 0.326, winners 0.299 / 0.348
+(DEV / EVAL). Neither pair was scored on our cleaned 969-query DEV, so both are approximate
+reference points; compare a run only to one pair at a time.
+
 **What the replication shows.**
 - **It reproduces both reference points on EVAL.**
   - Our `greif` run scores 0.327 on EVAL under the winners' DEV protocol; the official baseline,
@@ -446,11 +632,18 @@ DEV.
   - On EVAL every mining run is within ±0.006 of `shared`, which is about one to two seed standard
     deviations. B's 0.349 is the best mean, but it beats `shared` on only 2 of 3 seeds and drops
     to 0.341 under DEV selection.
-  - The random control does as well as A, B and C. On DEV no mining run beats `shared` on more
-    than 1 of 3 seeds.
+  - The random control does as well as A, B and C. On DEV no mining run (A, B, C) beats `shared`
+    on more than 1 of 3 seeds; the random control does on 2 of 3, by −0.000 on average.
+  - Paired bootstrap intervals over queries confirm this: no mining run differs from `shared` on
+    EVAL MRR by more than the interval allows. See [`results/qvim/`](results/qvim/README.md).
   - This repeats the Vocal Imitation Set result, now on the winners' own data.
 - **Augmentation still matters more than any negative source.** Removing it from C costs 0.010 on
-  DEV and 0.007 on EVAL.
+  DEV and 0.007 on EVAL. With paired query-level intervals this is marginally significant on DEV
+  MRR (+0.011 [+0.001, +0.021]) and significant on R@5 (val-selected), but not on EVAL MRR
+  (+0.008 [−0.002, +0.018]); resampling whole target sounds, none of it is.
+- **Shared vs two towers is the only gain significant under the query-level bootstrap:** +0.022
+  EVAL MRR [+0.009, +0.035], +0.022 DEV [+0.008, +0.036]. Resampling whole target sounds instead
+  (about 10 imitations per sound) widens both to just include 0.
 - **Choosing the epoch on DEV mostly inflates DEV only.** It raises DEV by 0.002–0.007 in every
   run, but leaves EVAL the same or lower in every run except `greif` (+0.006). So DEV numbers
   chosen this way, including the challenge's, overstate performance on unseen data.
@@ -491,7 +684,9 @@ All on the same pipeline, the same cleaned queries and the same test sets:
 | the winners' released model, `model_v1.onnx`, one clip per call | 0.284 | 0.338 |
 
 - **Accuracy is a tie.** `shared` is ahead by 0.005 on both sets, under the 0.01 threshold. Two
-  of our three seeds beat the released model on EVAL; one (0.340) is level with it.
+  of our three seeds beat the released model on EVAL; one (0.340) is level with it. Paired
+  bootstrap intervals agree: `shared` − released on EVAL MRR +0.006 [−0.009, +0.021], and the app's
+  seed-492 checkpoint +0.013 [−0.003, +0.029] ([`results/qvim/`](results/qvim/results.md)).
 - **The tie-break picks `shared`.** It runs natively in the app's PyTorch pipeline and text-hint
   fusion, we can retrain it on new data (FSD50K, our own recordings) with `vocalocate-demo recipe`,
   and its training is fully known. The released model is a fixed ONNX file we can only run.
@@ -506,12 +701,32 @@ All on the same pipeline, the same cleaned queries and the same test sets:
   (`[1, samples]`), as its app does (`web/src/lib/model/embedding.ts`). In batches of 16 it scores
   lower (DEV 0.272, EVAL 0.329), so `benchmark-onnx` now embeds one clip per call. It received the
   pipeline's cleaned audio (trimmed, loudness-normalised), as our models do; its app feeds raw
-  audio. Outputs: `runs_vim/onnx_qmul_single_qvim_{dev,eval}.txt`.
+  audio. Outputs: `runs_vim/onnx_qmul_single_qvim_{dev,eval}.txt` (copied to
+  [`results/qvim/original/`](results/qvim/original/)); re-scored with per-query ranks and
+  paired confidence intervals in [`results/qvim/`](results/qvim/README.md).
 - **Not tested:** the winners' frozen-CED entry (0.288 DEV, published) and Chung's model (0.359
   EVAL, published, not released).
 - **Text hints:** the fusion weight α was tuned only for the round 2 (Vocal Imitation Set) models.
   A recipe folder has no `fusion.json`, so the app uses α = 0.5 until `recipe-text` is run for
   the VimSketch models; `recipe-text` now writes a `fusion.json` bound to those checkpoints.
+
+**The rule as a gate.** `vocalocate-promote` (or `python -m vocalocate_demo.promote`) applies this
+rule before a model reaches the app. It refuses a checkpoint selected on the benchmark
+(`*.benchsel.pt`), scores the candidate on QVIM DEV with `evaluate_split`, and requires an MRR of at
+least 0.273, the challenge's published baseline. It also fails a model that is 0.01 or more worse
+than the promoted model already in the target. A model that passes is copied, through the
+pipeline's sync helper, to a local folder or an `s3://` prefix, together with its `model_card.json`
+and `fusion.json`. A model that fails exits with code 1 and is not copied.
+
+```bash
+vocalocate-promote runs_vim/models/vimsketch/recipe-492/shared.pt --lake runs_vim/lake \
+  --target lake/models/installed --date 2026-11-30 --trained-on vimsketch \
+  --alpha-source vimsketch --record-dir results/promotion
+```
+
+`--alpha-source <source with text hints>` tunes α on that source's validation split. Without it, or
+when the source has no hints (VimSketch and QVIM have none), α = 0.5 is written explicitly with the
+reason. The run for the shipped model is in [`results/promotion/`](results/promotion/).
 
 ## Same-class negatives: the Fine-grained Vocal Imitation Set
 
@@ -609,6 +824,13 @@ any source already in a lake. For example, VimSketch after
 `vocalocate-pipeline ingest-dataset --source vimsketch`, with
 `--frames 1000` for its 10-second clips.
 
+## Offline fusion calibration
+
+With the demo's `text` dependencies installed, run
+`python -m vocalocate_demo.fusion_calibration.calibrate_fusion` to select a voice/text weight on validation recordings and evaluate it on held-out recordings.
+Both phases use a saved voice checkpoint and a local CLAP snapshot directory.
+See the [calibration guide](src/vocalocate_demo/fusion_calibration/README.md) for the manifest requirements and commands.
+
 ## Results
 
 All runs: 5 seeds (490–494) on an RTX 3070 Laptop GPU, `--sweep` (mining settings tuned on
@@ -664,7 +886,9 @@ Text branch (frozen `laion/clap-htsat-unfused`, 145 test imitations with a hint 
 * Training data so far is the Vocal Imitation Set and VimSketch (with VocalSketch's excluded takes as
   negatives). FSD50K as a larger candidate pool, and a test set of team imitations of real-library
   sounds, are the next data steps.
-* Negatives are mined once from the baseline. Re-mining during fine-tuning
-  and tuning `band` / `top_k` on validation are the obvious next experiments.
+* In rounds 1 and 2 (`train`), negatives are mined once from the baseline (`--sweep` tunes `band` and
+  the near-duplicate cutoff on validation). The recipe's `retrieval` run (rounds 3 and 4) re-mines
+  every 5 epochs with the current model (`remine_every` in `recipe.py`) and does no better than
+  `shared`. Tuning `top_k` and the re-mining interval are untried.
 * Search is a brute-force cosine over cached embeddings. FAISS slots in where
   `search.search` ranks the vectors.
