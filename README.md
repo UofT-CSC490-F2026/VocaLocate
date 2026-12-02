@@ -10,6 +10,24 @@ imitating it with their voice ("pshhh", "bonk"), optionally adding a short text 
 the search model, the AWS infrastructure that runs it, and the model experiments and local search
 app built on top.
 
+## Try the app
+
+The quickest way to see a search: train small models on the synthetic demo data (about a minute on
+a laptop CPU, no downloads), then open the app on that run. Needs Python 3.11+ and installs torch.
+
+```bash
+cd demo
+pip install -e ../pipeline -e .
+vocalocate-demo -v run --small            # writes demo_out/: models, a sound library, sample imitations
+vocalocate-demo app --workdir demo_out    # then open http://127.0.0.1:8765 (Ctrl+C to stop)
+```
+
+Open **Demo imitations** in the left panel and click one, or press Space to record your own
+imitation and Space again to stop (**Load an audio file** also works). The search runs automatically
+and lists the best-matching library files; Enter plays the selected one. To search your own sound
+folder with trained models, run `vocalocate` and follow its two-step setup (import models, add your
+folder). Details are in [`demo/README.md`](demo/README.md#the-app).
+
 ## Non-functional requirements
 
 | Requirement | Target | How it is met or checked |
