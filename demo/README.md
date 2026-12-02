@@ -135,9 +135,9 @@ automatically. Recording stops at 20 seconds and uses the operating system's def
 record from another mic, make it the system default. You can also load or drop an audio file up
 to 25 MB. Uploads longer than 20 seconds are shortened, and matching uses the first 10 seconds of
 cleaned audio. The optional text hint refines an imitation search using the cached query
-embedding. Use the text-only field to search without a recording and press Enter to refine
-that search. Up/Down moves through the matches, Enter previews the first five seconds of the
-selected result, and each result can be dragged into an editor or shown in its folder. The
+embedding. Use the text-only field to search without a recording; results appear as you type and
+are then refined automatically. Up/Down moves through the matches, Enter previews the first five seconds of the
+selected result, and each result can be shown in its folder. The
 model (the shared model by default when it is installed; otherwise VocaLocate B, A or the baseline)
 is chosen in the settings popover (the sliders button, top right).
 

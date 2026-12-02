@@ -242,7 +242,7 @@ input[type="text"]:disabled { opacity: 0.5; cursor: not-allowed; }
 .pad.on .pad-time { color: var(--rec-ink); }
 .pad.on .pad-ico { color: var(--rec); }
 .pad.has-take .pad-label { font-size: var(--t-lg); }
-.pad.has-take .pad-label, .pad.has-take .pad-hint { text-shadow: 0 0 6px var(--panel), 0 0 2px var(--panel); }
+.pad.has-take .pad-label, .pad.has-take .pad-hint, .pad.has-take .pad-limit { text-shadow: 0 0 6px var(--panel), 0 0 2px var(--panel); }
 .pad:disabled { cursor: progress; }
 
 .take {

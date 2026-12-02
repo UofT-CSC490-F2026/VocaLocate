@@ -576,8 +576,16 @@ test("recording stops by itself after 20 seconds and trims a long history", asyn
 test("a late microphone chunk cannot submit or display more than 20 seconds", async () => {
   const app = await boot({ routes: searchRoute, options: { worklet: true } });
   await app.w.startRecording();
+  const onChunk = app.worklet.port.onmessage;
+  const rec = app.ev("S.rec");
+  onChunk({ data: new Float32Array(0) }); // an empty chunk is ignored
+  assert.equal(rec.length, 0);
   feed(app, new Float32Array(16_000 * 20 + 123));
   assert.equal(app.ev("S.rec"), null);
+  const searches = app.calls.filter((c) => c.url === "/api/search").length;
+  onChunk({ data: new Float32Array(1000) }); // a chunk that arrives after the 20 s stop is dropped
+  assert.equal(rec.length, 16_000 * 20);
+  assert.equal(app.calls.filter((c) => c.url === "/api/search").length, searches);
   assert.equal(app.ev("S.query.samples.length"), 16_000 * 20);
   assert.equal(app.$("#take-len").textContent, "20.0 s");
   assert.equal(app.$("#pad-time").textContent, "20.0 s");
@@ -792,7 +800,8 @@ test("loading or dropping an audio file searches with it", async () => {
   await flush();
   assert.equal(app.ev("S.query.label"), "drop.wav");
   assert.equal(app.$("#r-list .r-foot").textContent, "SFX preview plays the first 5 seconds.");
-  // The verified desktop decoder accepts AAC M4A files through this shared upload path.
+  // The upload path does not filter by extension: an .m4a name goes to the (mocked) decoder like any other file.
+  // Real M4A decoding is not covered by this jsdom harness.
   await app.w.handleFile(file("bark.m4a"));
   assert.equal(app.ev("S.query.label"), "bark.m4a");
   app.close();
@@ -896,8 +905,8 @@ test("the page says what inputs work and how to read the score bars", async () =
   const text = (sel) => app.$(sel).textContent.replace(/\s+/g, " ").trim();
   // Imitations: one 20 s limit for recording and files, the 10 s the model matches, and the formats.
   assert.deepEqual([...app.$("#in-guide").children].map((line) => line.textContent), [
-    "Maximum duration: 20 seconds · Upload limit: 25 MB",
-    "Supported formats: WAV, MP3, FLAC, OGG, M4A",
+    "Longer audio is cut to the first 20 seconds · Upload limit: 25 MB",
+    "Supported formats: WAV, MP3, FLAC, OGG, M4A or anything your browser can play",
     "Matching uses the first 10 seconds of cleaned audio.",
   ]);
   assert.equal(app.$("#pad-limit").textContent, "Max recording: 20 seconds.");
@@ -905,16 +914,16 @@ test("the page says what inputs work and how to read the score bars", async () =
   assert.equal(app.$("#pad").getAttribute("aria-labelledby"), "pad-label");
   assert.equal(app.$("#file-in").getAttribute("aria-describedby"), "in-guide");
   assert.equal(app.$("label[for=hint]").textContent, "Optional text hint");
-  assert.equal(app.$("#hint-guide").textContent, "— Refines your vocal imitation search.");
+  assert.equal(app.$("#hint-guide").textContent, "Refines your vocal imitation search.");
   assert.equal(app.$("label[for=tq]").textContent, "Text-only search");
-  assert.equal(app.$("#t-guide").textContent, "— Alternatively, search for SFX using text alone. Press Enter to refine your search.");
+  assert.equal(app.$("#t-guide").textContent, "Alternatively, search for SFX using text alone. Results appear as you type and are then refined automatically; Enter searches right away.");
   // Text: short works best, long text is cut off.
   assert.match(app.$("#hint").title, /few words work best.*cut off/);
   assert.match(app.$("#tq").title, /short description works best.*cut off/);
   // Libraries: the indexed formats and that other files are skipped.
   assert.match(text("#lib-guide"), /WAV, FLAC, AIFF, OGG and MP3 files; other files are skipped.*under 0\.1 s.*Original files are unchanged\. Processed audio is capped at 20 seconds, and matching uses the first 10 seconds of cleaned audio\./);
   // Results: the legend explains ranked scores; the tooltip still carries the score's parts.
-  assert.equal(text("#r-legend"), "Higher scores indicate better-ranked matches, not match probabilities. Bars show relative scores within these results. Numerical scores are not directly comparable across retrieval modes.");
+  assert.equal(text("#r-legend"), "Higher scores indicate better-ranked matches, not match probabilities. Bars show relative scores within these results. Scores from voice and text-only searches are not comparable. Hover a score for its parts.");
   assert.equal(app.$("#r-legend").hidden, true);
   app.$("#hint").value = "bark";
   await app.w.handleFile(file());

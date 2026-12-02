@@ -1263,7 +1263,7 @@ function renderResults() {
     el("span", { class: "ms", title: stageTitle(r.timings) }, ` · ${r.ms < 1 ? "under 1" : fmt(r.ms, 0)} ms`),
     ` · ${r.library}`,
     folders > 1 ? ` · ${plural(folders, "folder")}` : "",
-    ...(r.stage ? [` · “${r.query}”`, el("span", { class: "stage " + r.stage }, ` · ${r.stage === "refined" ? `refined by ${planBy(r.plan)}` : "instant"}`)]
+    ...(r.stage ? [` · “${r.query}”`, " · ", el("span", { class: "stage " + r.stage }, r.stage === "refined" ? `refined by ${planBy(r.plan)}` : "instant")]
       : [r.text && r.text_ignored ? el("span", { class: "hint-ignored", title: sentence(r.text_ignored) },
         ` · hint ignored: text model ${hintState()}`)
         : r.text ? el("span", {}, ` · hint “${r.text}”`) : "",
