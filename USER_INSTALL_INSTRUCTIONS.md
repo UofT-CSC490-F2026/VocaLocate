@@ -1,6 +1,6 @@
 # User installation and usage
 
-VocaLocate runs locally from a source checkout. Manual installation is highly recommended; the automated installers are pilots. The final pretrained model bundle is not yet confirmed to be publicly available, so a new user may need to use the [synthetic demonstration](#synthetic-demonstration) until it is published.
+VocaLocate runs locally from a source checkout. Manual installation is highly recommended; the automated installers are pilots. The final pretrained model files are intended to be distributed together as `VocaLocate-models-v1.zip` through GitHub Releases. The asset’s publication has not yet been verified; use the [synthetic demonstration](#synthetic-demonstration) if it is not available.
 
 ## Prerequisites
 
@@ -16,27 +16,48 @@ Use an existing clean checkout if you have one. If `python3` is older than 3.11,
 
 ## Pretrained model files
 
-The intended release contains `shared.pt` (VimSketch shared MobileNetV3, seed 492), `fusion.json`, `manifest.json`, and `model_card.json` in a single `VocaLocate-models/` folder. The committed [fusion configuration](demo/results/promotion/fusion.json) sets α to 0.50 and is an older configuration without a checkpoint hash binding. The [model card](demo/results/promotion/model_card.json) records provenance. The expected SHA-256 of `shared.pt` is:
+Download **`VocaLocate-models-v1.zip`** from the [VocaLocate GitHub Releases page](https://github.com/UofT-CSC490-F2026/VocaLocate/releases). The asset is the intended source of the selected application checkpoint and its matching configuration; publication and the final ZIP contents have not yet been verified. If the ZIP is absent, the final-model setup below cannot be completed yet. The [synthetic demonstration](#synthetic-demonstration) does not need it.
+
+The intended ZIP structure is:
 
 ```text
-5b29595b9fe136a29cd85b88b06797ed9c5a5a640b358c105f480e9ae278a3ce
+VocaLocate-models-v1.zip
+└── VocaLocate-models/
+    ├── shared.pt
+    ├── fusion.json
+    ├── manifest.json
+    ├── model_card.json
+    └── README.md
 ```
 
-**Distribution blocker:** A stable public model ZIP and download URL have not been verified. The checkpoint is documented in the [fusion reproduction guide](demo/results/fusion_calibration_qvim/README.md#prepare-audio-and-models-for-scoring) as a Modal artifact; access has not been verified here. Ordinary users should not need cloud credentials. Once an authorized bundle is published, extract its `VocaLocate-models/` folder to `~/Downloads/` on macOS and verify it as shown below. Do not use an untrusted checkpoint. CLAP is a separate pretrained dependency and may download assets on first use. Optional LLM text refinement can send text to an external service depending on configuration; this is distinct from audio upload.
+1. Download the ZIP from the release page and extract it. On macOS, put the extracted `VocaLocate-models` folder in `~/Downloads/`. If your extraction tool creates an extra enclosing folder, move the inner folder containing `shared.pt` to that location. The commands below assume this path.
+2. Verify the checkpoint hash before importing the folder:
 
-After installing the packages below, verify an obtained bundle on macOS:
+   ```bash
+   shasum -a 256 "$HOME/Downloads/VocaLocate-models/shared.pt"
+   ```
 
-```bash
-shasum -a 256 "$HOME/Downloads/VocaLocate-models/shared.pt"
-vocalocate-demo release "$HOME/Downloads/VocaLocate-models"
-```
+   It must match the VimSketch shared MobileNetV3 seed-492 checkpoint:
 
-Compare the hash with the value above; stop on mismatch. The release command checks a manifest if present. The expected release should include one.
+   ```text
+   5b29595b9fe136a29cd85b88b06797ed9c5a5a640b358c105f480e9ae278a3ce
+   ```
+
+   Stop if it does not match.
+3. After installing the packages in [manual setup](#approach-1-manual-installation-highly-recommended), verify the extracted release:
+
+   ```bash
+   vocalocate-demo release "$HOME/Downloads/VocaLocate-models"
+   ```
+
+   The command checks files against `manifest.json` when present. Ensure the release includes the manifest; do not edit the model files after verification. Import this extracted folder during onboarding, or provide it to the installer with `--models`.
+
+The intended `fusion.json` sets α to 0.50; `model_card.json` records model provenance. CLAP is a separate pretrained dependency and may download assets on first use. Optional LLM text refinement can send text to an external service depending on configuration; this is distinct from audio upload.
 
 <details>
 <summary>Maintainer: prepare a candidate model bundle</summary>
 
-With an authorized Modal CLI and project environment, retrieve the checkpoint to a new folder, verify its hash, then generate and verify a manifest. These commands have not been verified against the remote artifact in this documentation update. Check redistribution permissions before publishing a versioned ZIP with the four files; do not commit the weights to Git by default.
+For release preparation only, with an authorized Modal CLI and project environment, retrieve the checkpoint to a new folder, verify its hash, then generate and verify a manifest. These commands have not been verified against the remote artifact. Check redistribution permissions, add a package README, and publish the completed folder as `VocaLocate-models-v1.zip` on GitHub Releases. Do not commit the weights to Git by default. Users obtain the completed ZIP from the release page and do not need Modal access.
 
 ```bash
 MODEL_DIR="$HOME/Downloads/VocaLocate-models"
@@ -57,7 +78,7 @@ If adding the matching checkpoint hash binding to the release copy of `fusion.js
 
 ### macOS
 
-With a supported `python3` and a verified model folder available:
+With a supported `python3`, first download and extract the [release ZIP](#pretrained-model-files):
 
 ```bash
 python3 -m venv .venv
@@ -78,7 +99,7 @@ Manual installation from source is available in principle. Windows-specific envi
 
 ### macOS
 
-The script creates a per-user launcher and virtual environment; it is not a signed or notarized standalone installer. With a verified model folder:
+The script creates a per-user launcher and virtual environment; it is not a signed or notarized standalone installer. First download, extract and check the hash of the [release ZIP](#pretrained-model-files), then run:
 
 ```bash
 bash demo/scripts/install_macos.sh --models "$HOME/Downloads/VocaLocate-models"

@@ -80,8 +80,7 @@ cached embeddings, installed models), `settings.json` (libraries, preferred mode
 
 **First run** is a two-step setup screen:
 
-1. *Import models*: pick a folder of model files, a `.pt` per model plus `fusion.json`, for example a
-   run's `lake/models/vis`. They are installed as a versioned release (below).
+1. *Import models*: for the selected application model, download `VocaLocate-models-v1.zip` from GitHub Releases, extract it and select the resulting `VocaLocate-models` folder as described in the [user guide](../USER_INSTALL_INSTRUCTIONS.md#pretrained-model-files). Research runs may instead import a compatible folder of their own checkpoints and `fusion.json`. The files are installed as a versioned release (below).
 2. *Add your sound folder*: pick the folder to search. Indexing runs in the background and search
    works as soon as the first model's index is ready.
 

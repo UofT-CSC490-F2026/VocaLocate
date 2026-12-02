@@ -31,7 +31,7 @@ See the **[user installation instructions](USER_INSTALL_INSTRUCTIONS.md)** for p
 | Manual (highly recommended) | Source setup documented | Source setup available; Windows commands and validation pending Tanay |
 | Automated (pilot) | Local app launcher script | Wheel installer script; Windows verification pending |
 
-The selected pretrained model bundle still needs a verified public download. A standalone downloadable application binary has not been verified as published. The following separate synthetic demonstration needs no final model weights or research datasets, though installing dependencies may require internet access:
+Get the selected model files from **`VocaLocate-models-v1.zip`** on the [GitHub Releases page](https://github.com/UofT-CSC490-F2026/VocaLocate/releases). Extract the ZIP and import its `VocaLocate-models` folder; see the [model download and verification steps](USER_INSTALL_INSTRUCTIONS.md#pretrained-model-files). Publication of the asset has not yet been verified. A standalone downloadable application binary has not been verified as published. The following separate synthetic demonstration needs no final model weights or research datasets, though installing dependencies may require internet access:
 
 ```bash
 python3 -m venv .venv
