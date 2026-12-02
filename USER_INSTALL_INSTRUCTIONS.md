@@ -56,7 +56,7 @@ VocaLocate-models-v1.zip
    vocalocate-demo release "$HOME/Downloads/VocaLocate-models"
    ```
 
-   The command checks every file against the bundled `manifest.json` and exits non-zero on a mismatch; do not edit or add files in the folder after verification. Import this extracted folder during onboarding, or provide it to the installer with `--models`.
+   Confirm that `manifest.json` is present: the command also accepts folders without one. When present, it checks the recognized model checkpoints and `fusion.json` against the manifest and exits non-zero on a mismatch. It does not check `model_card.json` or the package README. Do not edit the model files after verification. Import this extracted folder during onboarding, or provide it to the installer with `--models`.
 
 `fusion.json` sets α to 0.50 and is bound to this `shared.pt` by hash, so it is rejected next to any other checkpoint; `model_card.json` records model provenance. CLAP is a separate pretrained dependency and may download assets on first use. Optional LLM text refinement can send text to an external service depending on configuration; this is distinct from audio upload.
 
@@ -139,7 +139,7 @@ Then start **VocaLocate** from the Start menu. Pass `-Python` because the script
 ## First search
 
 1. Import the verified model folder unless the installer already imported it. Add a local SFX folder and wait for indexing; text embeddings can warm in the background.
-2. For a small example, the repository contains `a5/a5-part-5-clap-cache-bug/sample-ref-sfx-and-vocal-im/reference-sfx/` and a church-bell imitation in the sibling `vocal-imitation/` folder. These samples were also used in the A5 CLAP cache bug demonstration, which explains their location. They come from the Vocal Imitation Set (Kim et al., CC BY 4.0, https://zenodo.org/records/1340763), whose reference sounds are from Freesound. On macOS, reveal them with:
+2. For a small example, the repository contains `a5/a5-part-5-clap-cache-bug/sample-ref-sfx-and-vocal-im/reference-sfx/` and a church-bell imitation in the sibling `vocal-imitation/` folder. These samples were also used in the A5 CLAP cache bug demonstration, which explains their location. The demo describes the reference sounds as VimSketch samples; the source and attribution for each individual file still need confirmation before redistribution. On macOS, reveal them with:
 
    ```bash
    SAMPLES="$PWD/a5/a5-part-5-clap-cache-bug/sample-ref-sfx-and-vocal-im"
