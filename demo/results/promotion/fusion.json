@@ -1,8 +1,12 @@
 {
+  "clap": "laion/clap-htsat-unfused",
   "alpha": {
     "shared": 0.5
   },
+  "checkpoints": {
+    "shared": "5b29595b9fe136a29cd85b88b06797ed9c5a5a640b358c105f480e9ae278a3ce"
+  },
   "notes": {
-    "shared": "source 'vimsketch' has no text hints in the warehouse, so alpha cannot be tuned; alpha = 0.5 is the app's default, recorded explicitly"
+    "shared": "alpha = 0.5 confirmed by demo/results/fusion_calibration_qvim: calibrated on QVIM DEV with text hints (shared VimSketch model, seeds 490-492), EVAL MRR at alpha = 0.5 was within 0.01 of the DEV-chosen alpha for every hint except 'acoustic'. The promotion gate could not tune alpha itself because the warehouse's 'vimsketch' source has no text hints."
   }
 }
