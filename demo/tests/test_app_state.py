@@ -201,9 +201,10 @@ def test_failed_import_leaves_installed_models_untouched(tmp_path, bad):
     with pytest.raises(ValueError, match="retrieval.pt is not a VocaLocate model checkpoint"):
         state.import_models(str(new))
     installed = state.models_dir
-    assert sorted(p.name for p in installed.iterdir()) == ["metadata.pt", "retrieval.pt"]  # no .importing left
+    assert sorted(p.name for p in installed.iterdir()) == ["manifest.json", "metadata.pt", "releases", "retrieval.pt"]
+    assert [p.name for p in (installed / "releases").iterdir() if p.name.startswith(".")] == []  # no staging left
     assert T.load(installed / "metadata.pt", device="cpu")[2]["model_version"] == "m1"  # not half-imported
-    assert state.model("metadata")[2] == "m1"
+    assert state.model("metadata")[2].startswith("m1@")
 
 
 def test_reimport_with_new_versions_drops_old_indexes_and_rescans(tmp_path, monkeypatch):
@@ -229,7 +230,7 @@ def test_reimporting_the_installed_folder_reloads_in_place(tmp_path, monkeypatch
     monkeypatch.setattr(state, "_queue_index", lambda lib: None)
     state.import_models(str(_checkpoints(tmp_path / "v1", {"metadata": "m1"})))
     res = state.import_models(str(state.models_dir))
-    assert [m["name"] for m in res["models"]] == ["metadata"] and state.model("metadata")[2] == "m1"
+    assert [m["name"] for m in res["models"]] == ["metadata"] and state.model("metadata")[2].startswith("m1@")
 
 
 # -- libraries and indexing -------------------------------------------------------------------------------
@@ -301,11 +302,12 @@ def test_cached_index_needs_a_scan_and_a_complete_cache(tmp_path, monkeypatch):
     assert _wait(lambda: state.libraries["sfx"].state in ("ready", "error"))
     assert state.libraries["sfx"].state == "ready", state.libraries["sfx"].message
     cfg = state.cfg
-    full = search.cached_index(cfg, "sfx", "m1")
+    key = state.model("metadata")[2]
+    full = search.cached_index(cfg, "sfx", key)
     assert full is not None and len(full.clip_ids) == 6
     assert search.cached_index(cfg, "sfx", "never-embedded") is None
     lake = Lake(cfg.lake_root)
-    part = lake.read("embeddings", "library_sfx__m1")
+    part = lake.read("embeddings", f"library_sfx__{key}")
     lake.write("embeddings", "library_sfx__partial", part.slice(0, 3))
     assert search.cached_index(cfg, "sfx", "partial") is None  # ids would not line up with the other models
 

@@ -13,6 +13,9 @@ MODEL_NAMES = {
     "metadata": "VocaLocate B: pre-constructed metadata-guided mining",
 }
 
+# The models the app serves, in its default order; a release (release.py) covers these.
+APP_MODELS = ("shared", "metadata", "retrieval", "baseline", "random")
+
 
 def model_dir(cfg: PipelineConfig, source: str) -> Path:
     return cfg.lake_root / "models" / source

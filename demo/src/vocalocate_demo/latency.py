@@ -311,7 +311,8 @@ def run_latency(cfg: PipelineConfig, roots: list[Path], queries: list[Path], mod
     meta.update({
         "git": _git_sha(), "device": device, "torch_threads": torch.get_num_threads(), "cpu_count": os.cpu_count(),
         "platform": platform.platform(), "processor": platform.processor(), "torch": torch.__version__,
-        "model": "/".join(Path(model_path).parts[-4:]), "model_version": state.model(name)[2], "library_clips": n_real,
+        "model": "/".join(Path(model_path).parts[-4:]), "model_version": state.model(name)[2].rsplit("@", 1)[0],
+        "model_key": state.model(name)[2], "library_clips": n_real,
         "queries": len(audio), "repeats": repeats, "size_repeats": size_repeats,
         "load_requests": load_requests, "k": k, "clap": getattr(state.clap, "version", None),
     })

@@ -32,11 +32,12 @@ from vocalocate_pipeline.flows import RunSummary, _new_run_id, _now, _record_run
 from vocalocate_pipeline.lake import Lake
 from vocalocate_pipeline.schemas import to_table
 
+from . import release
 from . import train as T
 from .data import Dataset, load_dataset
 from .evaluate import evaluate_split
 from .mining import MiningConfig, mine
-from .names import MODEL_NAMES, model_dir  # noqa: F401  (re-exported)
+from .names import APP_MODELS, MODEL_NAMES, model_dir  # noqa: F401  (re-exported)
 
 log = logging.getLogger(__name__)
 
@@ -133,14 +134,11 @@ def run_experiment(
     if clap is not None:
         models = {name: T.load(out_dir / f"{name}.pt", tcfg.device)[0] for name in results["models"]}
         results["text"] = run_text_branch(cfg, source, ds, models, tcfg, clap)
-        (out_dir / "fusion.json").write_text(
-            json.dumps({"clap": clap.version, "alpha": {k: v["alpha"] for k, v in results["text"]["models"].items()}},
-                       indent=2),
-            encoding="utf-8",
-        )
+        release.write_fusion(out_dir, clap.version, {k: v["alpha"] for k, v in results["text"]["models"].items()})
 
     warehouse.load(cfg)
     (out_dir / "results.json").write_text(json.dumps(results, indent=2, default=str), encoding="utf-8")
+    release.stamp(out_dir, APP_MODELS, source=source, seed=tcfg.seed)
     return results
 
 
@@ -207,6 +205,10 @@ def run_recipe_text_branch(cfg: PipelineConfig, source: str, run_dirs: list[Path
             raise FileNotFoundError(f"no recipe checkpoints (*.pt) in {d}")
         res = run_text_branch(cfg, source, ds, models, tcfg, clap)
         (d / "text.json").write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
+        if res["models"]:
+            # The app reads α from fusion.json, bound to these checkpoints' hashes.
+            release.write_fusion(d, res["clap"], {k: v["alpha"] for k, v in res["models"].items()})
+            release.refresh_manifest(d, APP_MODELS, source=source)
         out[str(d)] = res
     return out
 

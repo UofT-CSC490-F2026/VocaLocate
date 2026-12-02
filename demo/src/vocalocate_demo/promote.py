@@ -172,8 +172,12 @@ def promote(checkpoint: Path, cfg, target: str, date: str, bench: str = "qvim_de
             "fusion": fusion,
         }
         alphas = json.loads((stage / FUSION).read_text(encoding="utf-8")) if (stage / FUSION).exists() else {}
+        # "checkpoints" binds each alpha to the checkpoint it belongs to (release.py); the app and `release`
+        # refuse a fusion.json bound to a different <name>.pt, so the promoted one's hash replaces the old.
+        bound = alphas.get("checkpoints") if isinstance(alphas.get("checkpoints"), dict) else {}
         fusion_file = {**alphas, "alpha": {**alphas.get("alpha", {}), name: fusion["alpha"]},
-                       "notes": {**alphas.get("notes", {}), name: fusion["note"]}}
+                       "notes": {**alphas.get("notes", {}), name: fusion["note"]},
+                       "checkpoints": {**bound, name: card["checkpoint"]["sha256"]}}
         if "clap" in fusion:
             fusion_file["clap"] = fusion["clap"]
         if record_dir is not None:

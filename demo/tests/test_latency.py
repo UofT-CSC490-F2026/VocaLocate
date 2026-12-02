@@ -63,6 +63,7 @@ def test_run_latency_with_text_and_http(tmp_path):
                               concurrency=(1, 3), load_requests=5)
     meta, sc = res["meta"], res["scenarios"]
     assert meta["library_clips"] == 6 and meta["model_version"] == "tiny-shared" and meta["device"] == "cpu"
+    assert meta["model_key"].startswith("tiny-shared@")  # label + checkpoint hash (release.cache_key)
     assert not meta["clap_cached_before_first_hint"]
     assert set(meta["synthetic"]) == {"4", "9"}
     assert {"cold voice", "warm voice", "first hint", "new hint", "repeated hint", "HTTP warm voice",

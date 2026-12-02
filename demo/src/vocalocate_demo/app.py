@@ -31,6 +31,7 @@ import logging
 import mimetypes
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -48,8 +49,8 @@ import numpy as np
 from vocalocate_pipeline.config import PipelineConfig
 
 from . import __version__
-from . import desktop
-from .names import MODEL_NAMES, model_dir
+from . import desktop, release
+from .names import APP_MODELS, MODEL_NAMES, model_dir
 
 if TYPE_CHECKING:
     from .search import LibraryIndex
@@ -169,7 +170,8 @@ UI_DIR = Path(__file__).parent / "ui"
 # encoder + augmentation (no mining), the model chosen for the app: it ties the QVIM 2025 winners'
 # released model on QVIM DEV and EVAL and, unlike it, can be retrained (demo/README.md, "Choosing
 # the app's model").
-UI_MODELS = ("shared", "metadata", "retrieval", "baseline", "random")
+UI_MODELS = APP_MODELS
+_RELEASE_ID = re.compile(r"r-[0-9a-f]{12}")
 MODEL_LABELS = {**MODEL_NAMES, "shared": "VocaLocate: shared encoder + augmentation (recommended)"}
 HINT_SUGGESTIONS = ("metallic", "wooden", "short", "long", "high-pitched", "low-pitched", "distant", "electronic")
 
@@ -236,6 +238,8 @@ class AppState:
         self.libraries: dict[str, Library] = {}
         self.models: dict[str, tuple] = {}
         self.query_cache: dict[tuple[str, str], np.ndarray] = {}
+        self._digests: dict[str, tuple] = {}  # name -> (mtime_ns, size, sha256) of models_dir/<name>.pt
+        self.fusion_note = ""
         self.alphas = self._read_alphas()
         self.examples = _load_examples(examples) if examples else []
         self.settings = desktop.load_settings(self.home) if self.home else dict(desktop.DEFAULT_SETTINGS)
@@ -329,6 +333,7 @@ class AppState:
             # checkpoints at the same time would get meta tensors. Model construction is serialized.
             with self.model_lock:
                 self.clap = ClapScorer(device=self.device)
+            self.alphas = self._read_alphas()  # α only counts for the CLAP it was tuned with
             self.text_state, self.text_error = "ready", ""
             for lib in list(self.libraries.values()):  # libraries indexed while CLAP was loading
                 self.warm_text(lib)
@@ -401,12 +406,50 @@ class AppState:
         return self.public_settings()
 
     # -- models -------------------------------------------------------------
-    def _read_alphas(self) -> dict:
-        fusion = self.models_dir / "fusion.json"
+    # The served checkpoints are the flat files models_dir/<name>.pt (+ fusion.json), which training runs,
+    # the installer and the CLI also read. Each import makes an immutable release: a verified copy under
+    # models_dir/releases/<id>/ with a manifest of hashes, installed into the flat files and logged in
+    # releases/history.json, so any of the last KEEP_RELEASES can be restored by `rollback`.
+    KEEP_RELEASES = 5
+
+    def _digest(self, name: str) -> str | None:
+        """SHA-256 of models_dir/<name>.pt, re-hashed only when the file's size or mtime changes."""
+        path = self.models_dir / f"{name}.pt"
         try:
-            return json.loads(fusion.read_text(encoding="utf-8"))["alpha"] if fusion.exists() else {}
-        except (OSError, ValueError, KeyError):
+            st = path.stat()
+        except OSError:
+            return None
+        hit = self._digests.get(name)
+        if hit is None or hit[:2] != (st.st_mtime_ns, st.st_size):
+            hit = (st.st_mtime_ns, st.st_size, release.sha256(path))
+            self._digests[name] = hit
+        return hit[2]
+
+    def _read_alphas(self) -> dict:
+        """α per model from fusion.json, minus what the files beside it no longer back.
+
+        A model whose checkpoint is not the one fusion.json was tuned on, or every model when the loaded
+        CLAP is not the one α was tuned with, falls back to α = 0.5; fusion_note says why.
+        """
+        self.fusion_note = ""
+        fusion = self.models_dir / release.FUSION
+        if not fusion.exists():
             return {}
+        try:
+            f = release.read_fusion(fusion)
+        except release.ReleaseError as exc:
+            self.fusion_note = str(exc)
+            return {}
+        alpha = dict(f["alpha"])
+        for name, digest in sorted((f["checkpoints"] or {}).items()):
+            if name in alpha and self._digest(name) not in (None, digest):
+                alpha.pop(name)
+                self.fusion_note = f"fusion.json was tuned on a different {name}.pt, so {name} uses α = 0.5"
+        clap = getattr(self.clap, "version", None)
+        if f["clap"] and clap and f["clap"] != clap:
+            self.fusion_note = f"fusion.json was tuned with {f['clap']}, not {clap}, so every model uses α = 0.5"
+            return {}
+        return alpha
 
     def available_models(self) -> list[str]:
         return [m for m in UI_MODELS if (self.models_dir / f"{m}.pt").exists()]
@@ -418,6 +461,8 @@ class AppState:
         return available[0]
 
     def model(self, name: str):
+        """(model, train config, cache key). The key is the checkpoint's label plus its content hash, so a
+        retrained checkpoint that kept its label still gets its library embeddings rebuilt."""
         hit = self.models.get(name)
         if hit is not None:  # no lock: a CLAP load may hold it for minutes
             return hit
@@ -426,77 +471,186 @@ class AppState:
                 path = self.models_dir / f"{name}.pt"
                 if not path.exists():
                     raise KeyError(f"no trained model {name!r} in {path.parent}")
-                model, tcfg, ckpt = _train().load(path, device=self.device)
-                _prepare_query_path(model, tcfg, ckpt["model_version"], self.cfg.lake_root / "models" / ".onnx")
-                self.models[name] = (model, tcfg, ckpt["model_version"])
+                digest = self._digest(name)
+                model, tcfg, ckpt = _train().load(path, device=self.device, weights_only=True)
+                key = release.cache_key(ckpt["model_version"], digest)
+                _prepare_query_path(model, tcfg, key, self.cfg.lake_root / "models" / ".onnx")
+                self.models[name] = (model, tcfg, key)
             return self.models[name]
 
     def public_models(self) -> list[dict]:
         return [{"name": m, "label": MODEL_LABELS[m]} for m in self.available_models()]
 
-    def import_models(self, folder: str) -> dict:
-        """Copy *.pt (+ fusion.json) from a folder into this app's model dir, load them, re-index libraries."""
+    def _refuse_explicit(self) -> None:
         if self.models_explicit:
             # e.g. a recipe run's output: importing would overwrite its checkpoints and fusion.json.
             raise ValueError(f"this app serves the models in {self.models_dir} (--models) and does not change them; "
                              "restart it with --models pointing at the folder you want")
+
+    def import_models(self, folder: str) -> dict:
+        """Install the models in a folder (*.pt + optional fusion.json) as a new release and re-index.
+
+        The release is exactly the folder's contents: installed models it lacks are removed, and without a
+        fusion.json every model uses α = 0.5, so an old fusion.json never outlives its checkpoints.
+        """
+        self._refuse_explicit()
         src = Path(str(folder)).expanduser()
         if not src.is_dir():
             raise ValueError(f"not a folder on this machine: {folder}")
-        found = [m for m in UI_MODELS if (src / f"{m}.pt").is_file()]
-        if not found:
+        if not any((src / f"{m}.pt").is_file() for m in UI_MODELS):
             raise ValueError(
                 f"no VocaLocate models in {src}: pick the folder that holds metadata.pt, retrieval.pt, "
                 "baseline.pt, random.pt or shared.pt (and optionally fusion.json)"
             )
+        if self.models_dir.is_dir() and self.models_dir.resolve() == src.resolve():
+            # Re-importing the installed folder records what is there now.
+            return self._activate(src, release.describe(src, UI_MODELS))
+        # Any other folder must still match its own manifest.json, if it has one.
+        return self._activate(src, release.verify(src, UI_MODELS))
+
+    def rollback(self, rid: str | None = None) -> dict:
+        """Reinstall a kept release (default: the most recent one other than the active one)."""
+        self._refuse_explicit()
+        if rid is None:
+            current = self._current_release()
+            earlier = [h["release"] for h in reversed(self._history()) if h["release"] != current]
+            if not earlier:
+                raise ValueError("there is no earlier model release to roll back to")
+            rid = earlier[0]
+        rel = self.models_dir / "releases" / str(rid)
+        if not _RELEASE_ID.fullmatch(str(rid)) or not (rel / release.MANIFEST).is_file():
+            raise KeyError(f"unknown model release {rid!r}")
+        return self._activate(rel, release.verify(rel, UI_MODELS))
+
+    def _activate(self, src: Path, man: dict) -> dict:
         dest = self.models_dir
-        dest.mkdir(parents=True, exist_ok=True)
-        same = dest.resolve() == src.resolve()
-        changed = list(found)
-        if not same:
-            # Validate every checkpoint before replacing any, so a bad file leaves the installed models untouched.
-            staged = []
-            try:
-                for name in found:
-                    tmp = dest / f".{name}.pt.importing"
-                    staged.append(tmp)
-                    shutil.copyfile(src / f"{name}.pt", tmp)
-                    try:
-                        with self.model_lock:
-                            _, _, ckpt = _train().load(tmp, device="cpu")
-                        if "model_version" not in ckpt:
-                            raise ValueError("no model_version")
-                    except Exception as exc:
-                        raise ValueError(f"{src / (name + '.pt')} is not a VocaLocate model checkpoint ({exc})") from exc
-            except BaseException:
-                for tmp in staged:
-                    tmp.unlink(missing_ok=True)
-                raise
-            for name, tmp in zip(found, staged):
-                os.replace(tmp, dest / f"{name}.pt")
-        if (src / "fusion.json").is_file() and not same:
-            shutil.copyfile(src / "fusion.json", dest / ".fusion.json.importing")
-            os.replace(dest / ".fusion.json.importing", dest / "fusion.json")
+        rel = dest / "releases" / man["release"]
+        rel.parent.mkdir(parents=True, exist_ok=True)
+        if not rel.is_dir():
+            self._stage_release(src, man, rel)
+        if src.resolve() != dest.resolve():
+            # Install the verified copy. Each file lands by an atomic rename and the manifest goes last, so
+            # an interrupted install shows up as served files that no longer match the manifest.
+            files = [f"{n}.pt" for n in man["models"]] + ([release.FUSION] if man["fusion"] else [])
+            for fname in files:
+                shutil.copyfile(rel / fname, dest / f".{fname}.importing")
+                os.replace(dest / f".{fname}.importing", dest / fname)
+            for m in UI_MODELS:
+                if m not in man["models"]:
+                    (dest / f"{m}.pt").unlink(missing_ok=True)
+            if not man["fusion"]:
+                (dest / release.FUSION).unlink(missing_ok=True)
+        release.save_manifest(dest, man)
+        self._record(man["release"])
+        self._reload_models()
+        return {"models": self.public_models(), "release": release.summary(man)}
+
+    def _stage_release(self, src: Path, man: dict, rel: Path) -> None:
+        """Copy a folder into releases/<id>/, re-check every copy, then publish it with one rename."""
+        stage = rel.with_name(f".{rel.name}.staging")
+        shutil.rmtree(stage, ignore_errors=True)
+        stage.mkdir()
+        try:
+            for name in man["models"]:
+                shutil.copyfile(src / f"{name}.pt", stage / f"{name}.pt")
+            if man["fusion"]:
+                shutil.copyfile(src / release.FUSION, stage / release.FUSION)
+            release.describe(stage, UI_MODELS, man)  # the copies hash to what was verified
+            for name in man["models"]:
+                try:
+                    with self.model_lock:
+                        _train().load(stage / f"{name}.pt", device="cpu", weights_only=True)
+                except Exception as exc:
+                    raise release.ReleaseError(
+                        f"{src / (name + '.pt')} is not a VocaLocate model checkpoint ({exc})") from exc
+            release.save_manifest(stage, man)
+            os.replace(stage, rel)
+        except BaseException:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise
+
+    def _reload_models(self) -> None:
         self.alphas = self._read_alphas()
-        old = {n: self.models[n][2] for n in changed if n in self.models}
+        old = {n: v[2] for n, v in self.models.items()}
         with self.model_lock:
-            for n in changed:
-                self.models.pop(n, None)
-        for n in changed:
+            self.models.clear()
+        current = self.available_models()
+        for n in current:
             _, _, version = self.model(n)
             if n in old and old[n] != version:
                 with self.lock:
                     for lib in self.libraries.values():
                         lib.indexes.pop(n, None)
+        with self.lock:
+            for lib in self.libraries.values():
+                for n in [n for n in lib.indexes if n not in current]:
+                    lib.indexes.pop(n)
         self._maybe_load_clap()
         for lib in list(self.libraries.values()):
-            missing = [n for n in self.available_models() if n not in lib.indexes]
-            if missing:
+            for n in current:  # a rollback finds its embeddings still cached under that release's key
+                self._attach_cached(lib, n, self.models[n][2])
+            if any(n not in lib.indexes for n in current):
                 try:
                     self.rescan(lib.name)
                 except ValueError as exc:  # e.g. the folder is gone; the library reports it
                     lib.state, lib.message = "error", str(exc)
-        return {"models": self.public_models()}
+
+    # -- release bookkeeping ------------------------------------------------
+    def _history(self) -> list[dict]:
+        try:
+            data = json.loads((self.models_dir / "releases" / "history.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [h for h in data if isinstance(h, dict) and isinstance(h.get("release"), str)]
+
+    def _record(self, rid: str) -> None:
+        """Append to history.json and delete releases outside the KEEP_RELEASES most recently used."""
+        store = self.models_dir / "releases"
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        hist = (self._history() + [{"release": rid, "activated_at": stamp}])[-100:]
+        tmp = store / ".history.json.tmp"
+        tmp.write_text(json.dumps(hist, indent=2), encoding="utf-8")
+        os.replace(tmp, store / "history.json")
+        keep = list(dict.fromkeys(h["release"] for h in reversed(hist)))[: self.KEEP_RELEASES]
+        for d in store.iterdir():
+            if d.is_dir() and d.name not in keep:
+                shutil.rmtree(d, ignore_errors=True)
+
+    def _current_release(self) -> str | None:
+        try:
+            man = release.read_manifest(self.models_dir)
+        except release.ReleaseError:
+            return None
+        return man["release"] if man else None
+
+    def release_info(self) -> dict:
+        """The active release, whether the served files still match it, and the releases kept for rollback."""
+        try:
+            man = release.read_manifest(self.models_dir)
+        except release.ReleaseError:
+            man = None
+        active = None
+        if man is not None:
+            served = {n: self._digest(n) for n in self.available_models()}
+            active = {**release.summary(man),
+                      "modified": served != {n: m["sha256"] for n, m in man["models"].items()}}
+        last = {h["release"]: h.get("activated_at") for h in self._history()}
+        kept = []
+        store = self.models_dir / "releases"
+        for d in sorted(store.iterdir()) if store.is_dir() else []:
+            if not _RELEASE_ID.fullmatch(d.name):
+                continue
+            try:
+                m = release.read_manifest(d)
+            except release.ReleaseError:
+                m = None
+            if m is not None:
+                kept.append({**release.summary(m), "activated_at": last.get(d.name)})
+        kept.sort(key=lambda r: r["activated_at"] or "", reverse=True)
+        return {"active": active, "fusion_note": self.fusion_note, "releases": kept,
+                "rollback": not self.models_explicit and len(kept) > 1}
 
     # -- libraries ----------------------------------------------------------
     def add_library(self, name: str, roots: list[str], persist: bool = True) -> Library:
@@ -917,6 +1071,8 @@ class AppState:
             "text": self.clap is not None,
             "clap": getattr(self.clap, "version", None),
             "alphas": self.alphas,
+            "fusion_note": self.fusion_note,
+            "release": self._current_release(),
             "libraries": [lib.public() for lib in libs],
             "examples": [
                 {**{k: e[k] for k in ("id", "name", "category", "hint")}, "target": Path(e["target"]).name}
@@ -1112,6 +1268,8 @@ def make_handler(state: AppState):
                     return self._json({"ok": True, "version": __version__, "app": desktop.APP_NAME})
                 if parts == ["api", "status"]:
                     return self._json(state.status())
+                if parts == ["api", "models", "releases"]:
+                    return self._json(state.release_info())
                 if parts[:2] == ["api", "libraries"] and len(parts) == 3:
                     lib = state.libraries.get(parts[2])
                     return self._json(lib.public()) if lib else self._error(404, "unknown library")
@@ -1188,6 +1346,9 @@ def make_handler(state: AppState):
                         raise ValueError("choose the folder that holds the models (*.pt)")
                     load_engine()  # first run: may wait for the boot thread's import to finish
                     return self._json(state.import_models(body["path"]))
+                if url.path == "/api/models/rollback":
+                    load_engine()
+                    return self._json(state.rollback(body.get("release") or None))
                 if url.path == "/api/settings":
                     return self._json(state.update_settings(body))
                 if url.path == "/api/restart":
