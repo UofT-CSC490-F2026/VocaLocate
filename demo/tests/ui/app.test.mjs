@@ -8,11 +8,14 @@ const click = (app, sel) => app.$(sel).dispatchEvent(new app.w.MouseEvent("click
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const searchRoute = { "POST /api/search": { status: 200, body: RESULTS() } };
 const mic = (deviceId, label = deviceId) => ({ kind: "audioinput", deviceId, label });
-const file = (name = "boom.wav") => ({ name, arrayBuffer: async () => new ArrayBuffer(8) });
+const file = (name = "boom.wav", size = 8) => {
+  const f = { name, size, reads: 0, arrayBuffer: async () => { f.reads++; return new ArrayBuffer(8); } };
+  return f;
+};
 
-function dragEvent(app, type, files = true) {
+function dragEvent(app, type, files = true, droppedFile = file("drop.wav")) {
   const e = new app.w.Event(type, { bubbles: true, cancelable: true });
-  Object.defineProperty(e, "dataTransfer", { value: { types: files ? ["Files"] : ["text/plain"], files: [file("drop.wav")], setData() {}, dropEffect: "", effectAllowed: "" } });
+  Object.defineProperty(e, "dataTransfer", { value: { types: files ? ["Files"] : ["text/plain"], files: [droppedFile], setData() {}, dropEffect: "", effectAllowed: "" } });
   app.w.dispatchEvent(e);
   return e;
 }
@@ -224,7 +227,7 @@ test("a demo imitation searches, fills the hint and lists matches", async () => 
   assert.equal(app.$("[data-ex='7']").getAttribute("aria-pressed"), "true");
   assert.equal(app.w.document.querySelectorAll("#r-list .row").length, 3);
   const sum = app.$("#r-sum").textContent;
-  assert.match(sum, /3 of 3 files in SFX, 2 folders, under 1 ms, hint “metal”, M1/);
+  assert.match(sum, /^Top 3 results · 3 files searched · under 1 ms · SFX · 2 folders · hint “metal” · M1$/);
   assert.equal(app.$("#take-name").textContent, "dog");
   assert.equal(app.$("#take-len").textContent, "1.0 s");
   // The same query again is not re-sent; a new hint is.
@@ -238,7 +241,8 @@ test("result summaries cover ignored hints, slow searches and no matches", async
   app.ev(`S.query = { kind: "audio", b64: "AA", url: "blob:x", label: "x" }`);
   app.ev("S.status.text_state = 'off'");
   app.ev(`S.results = ${JSON.stringify({ ...RESULTS(), ms: 12.3, folders: ["a"], text_ignored: "no text model", model_label: undefined })}; renderResults()`);
-  assert.match(app.$("#r-sum").textContent, /in SFX, 12 ms, hint ignored: text model unavailable, M1$/);
+  assert.match(app.$("#r-sum").textContent, /^Top 3 results · 3 files searched · 12 ms · SFX · hint ignored: text model unavailable · M1$/);
+  assert.equal(app.$("#r-legend").hidden, false);
   assert.equal(app.$("#r-sum .ms").title, "");
   app.ev("S.status.text_state = 'loading'; renderResults()");
   assert.match(app.$("#r-sum").textContent, /still loading/);
@@ -246,12 +250,17 @@ test("result summaries cover ignored hints, slow searches and no matches", async
   app.ev(`S.status.text_state = 'ready'; S.results.timings = { encode: 5.26, text_score: 0.4, total: 6 }; renderResults()`);
   assert.match(app.$("#r-sum").textContent, /hint ignored: text model still preparing this library/);
   assert.equal(app.$("#r-sum .ms").title, "encode 5.3 ms, text score 0.4 ms");
-  app.ev(`S.results = ${JSON.stringify({ ...RESULTS(), text: "", folders: undefined, results: [{ id: 1, rank: 1, name: "a", path: "a", score: 1 }] })}; renderResults()`);
+  app.ev(`S.results = ${JSON.stringify({ ...RESULTS(), searched: 1240, ms: 2, text: "", folders: undefined, results: [{ id: 1, rank: 1, name: "a", path: "a", score: 1 }] })}; renderResults()`);
+  assert.equal(app.$("#r-sum").textContent, "Top 1 result · 1,240 files searched · 2 ms · SFX · M1");
+  assert.equal(app.$("#r-legend").hidden, false);
   assert.doesNotMatch(app.$("#r-sum").textContent, /hint/);
   app.ev(`S.results.results = []; renderResults()`);
+  assert.equal(app.$("#r-sum").textContent, "No results · 1,240 files searched · 2 ms · SFX · M1");
+  assert.equal(app.$("#r-legend").hidden, true);
   assert.match(app.$("#r-list").textContent, /No matches in this library/);
   app.ev("S.results = null; renderResults()");
   assert.equal(app.$("#r-empty").hidden, false);
+  assert.equal(app.$("#r-legend").hidden, true);
   app.close();
 });
 
@@ -532,6 +541,20 @@ test("recording stops by itself after 20 seconds and trims a long history", asyn
   app.close();
 });
 
+test("a late microphone chunk cannot submit or display more than 20 seconds", async () => {
+  const app = await boot({ routes: searchRoute, options: { worklet: true } });
+  await app.w.startRecording();
+  feed(app, new Float32Array(16_000 * 20 + 123));
+  assert.equal(app.ev("S.rec"), null);
+  assert.equal(app.ev("S.query.samples.length"), 16_000 * 20);
+  assert.equal(app.$("#take-len").textContent, "20.0 s");
+  assert.equal(app.$("#pad-time").textContent, "20.0 s");
+  const audio = Buffer.from(app.calls.find((c) => c.url === "/api/search").body.audio, "base64");
+  assert.equal(audio.readUInt32LE(40), 16_000 * 20 * 2);
+  assert.equal(audio.length, 44 + 16_000 * 20 * 2);
+  app.close();
+});
+
 test("the system-default alias beats the browser mic and follows OS input changes", async () => {
   const app = await boot({ routes: searchRoute, options: {
     micDevices: [mic("teams"), mic("iphone"), mic("default", "Default: MacBook"), mic("macbook"), mic("headset")],
@@ -736,6 +759,103 @@ test("loading or dropping an audio file searches with it", async () => {
   dragEvent(app, "drop");
   await flush();
   assert.equal(app.ev("S.query.label"), "drop.wav");
+  assert.equal(app.$("#r-list .r-foot").textContent, "SFX preview plays the first 5 seconds.");
+  // The verified desktop decoder accepts AAC M4A files through this shared upload path.
+  await app.w.handleFile(file("bark.m4a"));
+  assert.equal(app.ev("S.query.label"), "bark.m4a");
+  app.close();
+});
+
+test("upload size boundaries are checked before reading on picker and drop", async () => {
+  const app = await boot({ routes: searchRoute, options: { decoded: audioBuffer(1, 40, 10) } });
+  const input = app.$("#file-in");
+  const pick = async (f) => {
+    Object.defineProperty(input, "files", { configurable: true, value: [f] });
+    input.dispatchEvent(new app.w.Event("change"));
+    await flush();
+  };
+  const below = file("below.wav", 24_999_999);
+  await pick(below);
+  assert.equal(below.reads, 1);
+  assert.equal(app.ev("S.query.label"), "below.wav");
+  assert.equal(app.decodeCalls, 1);
+
+  const exact = file("exact.wav", 25_000_000);
+  await pick(exact);
+  assert.equal(exact.reads, 1);
+  assert.equal(app.ev("S.query.label"), "exact.wav");
+  assert.equal(app.decodeCalls, 2);
+  const previousQuery = app.ev("S.query");
+  const previousResults = app.ev("S.results");
+
+  const pickerTooLarge = file("picker-large.wav", 25_000_001);
+  await pick(pickerTooLarge);
+  assert.equal(pickerTooLarge.reads, 0);
+  assert.equal(app.decodeCalls, 2);
+  assert.equal(app.$("#notice").textContent, "File exceeds the 25 MB upload limit.");
+  assert.equal(app.ev("S.query"), previousQuery);
+  assert.equal(app.ev("S.results"), previousResults);
+
+  const droppedTooLarge = file("drop-large.wav", 25_000_001);
+  dragEvent(app, "drop", true, droppedTooLarge);
+  await flush();
+  assert.equal(droppedTooLarge.reads, 0);
+  assert.equal(app.decodeCalls, 2);
+  assert.equal(app.$("#notice").textContent, "File exceeds the 25 MB upload limit.");
+  assert.equal(app.ev("S.query"), previousQuery);
+  assert.equal(app.ev("S.results"), previousResults);
+  app.close();
+});
+
+test("uploads crop at 20 seconds, show persistent truncation status, and preserve the old take on failure", async () => {
+  const options = { decoded: audioBuffer(1, 40, 10) };
+  const app = await boot({ routes: searchRoute, options });
+  await app.w.handleFile(file("short.wav"));
+  await flush();
+  assert.equal(app.ev("S.query.samples.length"), 40);
+  assert.equal(app.ev("S.query.seconds"), 4);
+  assert.equal(app.$("#take-note").hidden, true);
+
+  options.decoded = audioBuffer(1, 200, 10);
+  await app.w.handleFile(file("exactly-20.wav"));
+  await flush();
+  assert.equal(app.ev("S.query.samples.length"), 200);
+  assert.equal(app.ev("S.query.seconds"), 20);
+  assert.equal(app.$("#take-note").hidden, true);
+
+  options.decoded = audioBuffer(1, 240, 10);
+  await app.w.handleFile(file("long.wav"));
+  await flush();
+  const longTake = app.ev("S.query");
+  const results = app.ev("S.results");
+  assert.equal(longTake.samples.length, 200);
+  assert.equal(longTake.seconds, 20);
+  assert.equal(longTake.truncated, true);
+  assert.equal(app.$("#take-note").hidden, false);
+  assert.equal(app.$("#take-note").textContent, "Audio shortened to the first 20 seconds.");
+
+  await app.w.startRecording();
+  assert.equal(app.$("#take-note").hidden, true);
+  assert.equal(app.ev("S.query"), longTake);
+  feed(app, new Float32Array(100));
+  app.w.stopRecording();
+  assert.equal(app.ev("S.query"), longTake);
+  assert.equal(app.ev("S.results"), results);
+  assert.equal(app.$("#take-note").hidden, false);
+
+  options.decodeFails = true;
+  await app.w.handleFile(file("corrupt.wav"));
+  assert.match(app.$("#notice").textContent, /Couldn't read "corrupt\.wav" as audio/);
+  assert.equal(app.ev("S.query"), longTake);
+  assert.equal(app.ev("S.results"), results);
+  assert.equal(app.$("#take-note").hidden, false);
+
+  options.decodeFails = false;
+  options.decoded = audioBuffer(1, 40, 10);
+  await app.w.handleFile(file("new.m4a"));
+  await flush();
+  assert.equal(app.ev("S.query.label"), "new.m4a");
+  assert.equal(app.$("#take-note").hidden, true);
   app.close();
 });
 
@@ -743,19 +863,38 @@ test("the page says what inputs work and how to read the score bars", async () =
   const app = await boot({ routes: searchRoute });
   const text = (sel) => app.$(sel).textContent.replace(/\s+/g, " ").trim();
   // Imitations: one 20 s limit for recording and files, the 10 s the model matches, and the formats.
-  assert.match(text("#in-guide"), /^Up to 20 s; the first 10 s of sound are used for matching\. Files: WAV, MP3, FLAC, OGG, M4A/);
-  assert.equal(app.$("#pad").getAttribute("aria-describedby"), "pad-hint in-guide");
+  assert.deepEqual([...app.$("#in-guide").children].map((line) => line.textContent), [
+    "Maximum duration: 20 seconds · Upload limit: 25 MB",
+    "Supported formats: WAV, MP3, FLAC, OGG, M4A",
+    "Matching uses the first 10 seconds of cleaned audio.",
+  ]);
+  assert.equal(app.$("#pad-limit").textContent, "Max recording: 20 seconds.");
+  assert.equal(app.$("#pad").getAttribute("aria-describedby"), "pad-limit pad-hint");
+  assert.equal(app.$("#pad").getAttribute("aria-labelledby"), "pad-label");
+  assert.equal(app.$("#file-in").getAttribute("aria-describedby"), "in-guide");
+  assert.equal(app.$("label[for=hint]").textContent, "Optional text hint");
+  assert.equal(app.$("#hint-guide").textContent, "— Refines your vocal imitation search.");
+  assert.equal(app.$("label[for=tq]").textContent, "Text-only search");
+  assert.equal(app.$("#t-guide").textContent, "— Alternatively, search for SFX using text alone. Press Enter to refine your search.");
   // Text: short works best, long text is cut off.
   assert.match(app.$("#hint").title, /few words work best.*cut off/);
   assert.match(app.$("#tq").title, /short description works best.*cut off/);
   // Libraries: the indexed formats and that other files are skipped.
-  assert.match(text("#lib-guide"), /WAV, FLAC, AIFF, OGG and MP3 files; other files are skipped.*under 0\.1 s.*cut to 20 s, and matching uses their first 10 s/);
-  // Results: the bar is relative to this list; the tooltip still carries the score's parts.
-  assert.match(text("#r-legend"), /^Bars are relative to these results/);
+  assert.match(text("#lib-guide"), /WAV, FLAC, AIFF, OGG and MP3 files; other files are skipped.*under 0\.1 s.*Original files are unchanged\. Processed audio is capped at 20 seconds, and matching uses the first 10 seconds of cleaned audio\./);
+  // Results: the legend explains ranked scores; the tooltip still carries the score's parts.
+  assert.equal(text("#r-legend"), "Higher scores indicate better-ranked matches, not match probabilities. Bars show relative scores within these results. Numerical scores are not directly comparable across retrieval modes.");
+  assert.equal(app.$("#r-legend").hidden, true);
   app.$("#hint").value = "bark";
   await app.w.handleFile(file());
   await flush();
   assert.ok(app.$("#r-list .score").title.length > 0);
+  app.close();
+});
+
+test("an empty libraries drawer explains how to add a folder", async () => {
+  const app = await boot({ status: { ...READY(), libraries: [] } });
+  app.w.openDrawer();
+  assert.match(app.$("#libs").textContent, /No libraries yet\. Add the folder you keep your sound effects in\./);
   app.close();
 });
 
@@ -1140,11 +1279,13 @@ test("typing searches by text at once, then swaps in the refined results and sho
   assert.deepEqual(instant.body, { library: "SFX", text: "sword whoosh", k: 30, refine: false });
   assert.deepEqual(refined.body, { library: "SFX", text: "sword whoosh", k: 30, refine: true });
   assert.equal(rowCount(app), 2);
-  assert.match(app.$("#r-sum").textContent, /^2 of 3 files in SFX, 3 ms, “sword whoosh”, refined by local$/);
+  assert.match(app.$("#r-sum").textContent, /^Top 2 results · 3 files searched · 3 ms · SFX · “sword whoosh” · refined by local$/);
   assert.equal(app.$("#t-plan").hidden, false);
   assert.equal(app.$(".t-plan-text").textContent, "Searched for: a sword swishing through air · keywords: whoosh, sword · excluding: music");
   assert.equal(app.$(".t-plan-meta .note").textContent, "LLM rewrite (local) · 840 ms");
   assert.equal(app.$(".t-plan-err"), null);
+  assert.doesNotMatch(app.$("#t-plan").textContent, /null/);
+  assert.ok(app.$("#t-edit-btn"));
   const scores = [...app.w.document.querySelectorAll("#r-list .score")].map((s) => s.title);
   assert.deepEqual(scores, ["fused 0.033, sound match 0.410, file name matches", "fused 0.016"]);
   assert.equal(app.$("#r-busy").hidden, true);
@@ -1192,14 +1333,14 @@ test("the refined reply keeps the selection; a refine for older text is ignored"
   type(app, "door");
   await wait(250);
   await flush();
-  assert.match(app.$("#r-sum").textContent, /“door”, instant$/);
+  assert.match(app.$("#r-sum").textContent, /“door” · instant$/);
   assert.equal(app.$("#t-plan").textContent, "Working out better keywords…");
   assert.equal(app.$("#r-busy").hidden, false);
   assert.equal(app.$("#r-busy").textContent, "Refining");
   app.w.select(1); // a keyboard user is previewing the instant results
   held[0]();
   await flush();
-  assert.match(app.$("#r-sum").textContent, /“door”, refined by local$/);
+  assert.match(app.$("#r-sum").textContent, /“door” · refined by local$/);
   assert.equal(app.ev("S.sel"), 1);
   assert.equal(app.w.document.activeElement, app.w.document.querySelectorAll("#r-list .row")[1]);
   // Text typed while a refine is out makes that refine stale.
@@ -1213,11 +1354,11 @@ test("the refined reply keeps the selection; a refine for older text is ignored"
   assert.equal(held.length, 3);
   held[1]();
   await flush();
-  assert.match(app.$("#r-sum").textContent, /“glass break”, instant$/);
+  assert.match(app.$("#r-sum").textContent, /“glass break” · instant$/);
   assert.equal(app.$("#r-busy").hidden, false);
   held[2]();
   await flush();
-  assert.match(app.$("#r-sum").textContent, /“glass break”, refined by local$/);
+  assert.match(app.$("#r-sum").textContent, /“glass break” · refined by local$/);
   assert.equal(app.$("#r-busy").hidden, true);
   app.close();
 });
@@ -1232,7 +1373,7 @@ test("Enter never skips the instant stage, and a stale refine error is ignored",
   key(app, { key: "Enter" }, app.$("#tq"));
   await flush();
   assert.deepEqual(textCalls(app).map((c) => c.body.refine), [false, true]);
-  assert.match(app.$("#r-sum").textContent, /“rain”, instant$/);
+  assert.match(app.$("#r-sum").textContent, /“rain” · instant$/);
   // Once these results are on screen, Enter asks for the refined stage directly.
   key(app, { key: "Enter" }, app.$("#tq"));
   await flush();
@@ -1244,7 +1385,7 @@ test("Enter never skips the instant stage, and a stale refine error is ignored",
   held[1]({ status: 500, body: { error: "late" } });
   await flush();
   assert.equal(app.$("#t-err").hidden, true);
-  assert.match(app.$("#r-sum").textContent, /“rain heavy”, instant$/);
+  assert.match(app.$("#r-sum").textContent, /“rain heavy” · instant$/);
   app.close();
 });
 
@@ -1316,6 +1457,7 @@ test("a fallback plan, the file-names-only note and empty text results are shown
   assert.equal(app.$("#t-note").textContent, "The text model is still loading, so only file names were matched.");
   assert.equal(app.$(".t-plan-meta .note").textContent, "built-in rules (fallback) · 840 ms · cached");
   assert.equal(app.$(".t-plan-err").textContent, "The language model wasn't used: Timed out after 8 s.");
+  assert.match(app.$("#t-plan").textContent, /The language model wasn't used: Timed out after 8 s\./);
   assert.match(app.$("#r-sum").textContent, /refined by rules$/);
   assert.match(app.$("#r-list").textContent, /Try other words/);
   key(app, { key: "ArrowDown" }, app.$("#tq")); // nothing to move into
