@@ -123,12 +123,19 @@ the background (incremental: only new or changed files are embedded). A folder t
 as an unplugged drive, keeps its cached index.
 
 **Searching** is one screen. Press Space to start recording and Space again to stop; the search runs
-automatically. Recording always uses the operating system's default input, not a microphone picked
-in the browser's site settings; to record from another mic, make it the system default. Typing in the hint box re-ranks the results (a short delay after you stop typing)
-using the cached query embedding. Up/Down moves through the matches, Enter plays the selected one
-(5-second preview), and each result can be dragged into an editor or shown in its folder. The
+automatically. Recording stops at 20 seconds and uses the operating system's default input. To
+record from another mic, make it the system default. You can also load or drop an audio file up
+to 25 MB. Uploads longer than 20 seconds are shortened, and matching uses the first 10 seconds of
+cleaned audio. The optional text hint refines an imitation search using the cached query
+embedding. Use the text-only field to search without a recording and press Enter to refine
+that search. Up/Down moves through the matches, Enter previews the first five seconds of the
+selected result, and each result can be dragged into an editor or shown in its folder. The
 model (the shared model by default when it is installed; otherwise VocaLocate B, A or the baseline)
 is chosen in the settings popover (the sliders button, top right).
+
+The results summary shows how many matches were returned, how many files were searched, and how
+long the search took. Score bars scale to the current results. Compare numeric scores within the
+same retrieval mode.
 
 **Start when I sign in** (Windows, off by default) is a setting in the app. It puts `VocaLocate.vbs`
 in your Startup folder, which starts the background server with no window. Turning it off deletes

@@ -6,6 +6,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 // Longest imitation, recorded or loaded from a file. The server keeps 20 s after trimming silence, and the
 // voice model matches the first 10 s of sound.
 const MAX_QUERY_SEC = 20;
+const MAX_UPLOAD_BYTES = 25_000_000;
 const PREVIEW_SEC = 5;
 const HINT_DEBOUNCE_MS = 300;
 const TEXT_DEBOUNCE_MS = 200;
@@ -579,6 +580,7 @@ function syncExamples() {
 function renderTake() {
   const q = S.query;
   $("#take").hidden = !q;
+  $("#take-note").hidden = !(q && q.truncated && !S.rec);
   $("#pad").classList.toggle("has-take", !!q && !S.rec);
   if (!S.rec) {
     $("#pad-label").textContent = q ? "Record again" : "Record";
@@ -705,13 +707,13 @@ function releaseQuery() {
   const q = S.query;
   if (q && q.kind === "audio" && q.url) URL.revokeObjectURL(q.url);
 }
-function setAudioQuery(samples, rate, label) {
+function setAudioQuery(samples, rate, label, truncated = false) {
   const wav = encodeWav(samples, rate);
   releaseQuery();
   stopPlayback();
   leaveTextForVoice();
   S.query = {
-    kind: "audio", b64: toBase64(wav), samples, label,
+    kind: "audio", b64: toBase64(wav), samples, label, truncated,
     url: URL.createObjectURL(new Blob([wav], { type: "audio/wav" })),
     seconds: samples.length / rate,
   };
@@ -832,12 +834,16 @@ async function beginRecording() {
   sink.connect(ctx.destination);
   const rec = { ctx, stream, src, sink, chunks: [], length: 0, level: 0, peak: 0, cols: [], acc: null, t0: performance.now(), node: null };
   const COL = 256;
+  const sampleLimit = Math.floor(rec.ctx.sampleRate * MAX_QUERY_SEC);
   const onChunk = (data) => {
-    rec.chunks.push(data);
-    rec.length += data.length;
+    if (S.rec !== rec || rec.length >= sampleLimit || !data.length) return;
+    const n = Math.min(data.length, sampleLimit - rec.length);
+    const kept = n === data.length ? data : data.subarray(0, n);
+    rec.chunks.push(kept);
+    rec.length += kept.length;
     let sum = 0;
-    for (let i = 0; i < data.length; i++) {
-      const s = data[i];
+    for (let i = 0; i < kept.length; i++) {
+      const s = kept[i];
       sum += s * s;
       if (!rec.acc) rec.acc = [0, 0, 0];
       if (s < rec.acc[0]) rec.acc[0] = s;
@@ -845,7 +851,8 @@ async function beginRecording() {
       if (++rec.acc[2] >= COL) { rec.cols.push([rec.acc[0], rec.acc[1]]); rec.peak = Math.max(rec.peak * 0.9995, -rec.acc[0], rec.acc[1]); rec.acc = null; }
     }
     if (rec.cols.length > 4000) rec.cols.splice(0, rec.cols.length - 2000);
-    rec.level = Math.max(Math.sqrt(sum / data.length), rec.level * 0.85);
+    rec.level = Math.max(Math.sqrt(sum / kept.length), rec.level * 0.85);
+    if (rec.length >= sampleLimit) stopRecording();
   };
   try {
     if (!ctx.audioWorklet) throw new Error("no worklet");
@@ -862,6 +869,7 @@ async function beginRecording() {
   rec.node.connect(sink);
   if (ctx.state === "suspended") await ctx.resume();
   S.rec = rec;
+  $("#take-note").hidden = true;
   stopPlayback();
   const pad = $("#pad");
   pad.classList.add("on");
@@ -873,7 +881,7 @@ async function beginRecording() {
   announce("Recording. Make the sound now.");
   const tick = () => {
     if (S.rec !== rec) return;
-    const sec = (performance.now() - rec.t0) / 1000;
+    const sec = Math.min(MAX_QUERY_SEC, (performance.now() - rec.t0) / 1000);
     $("#pad-time").textContent = fmt(sec, 1) + " s";
     pad.style.setProperty("--lvl", Math.min(1, rec.level * 5).toFixed(3));
     rec.level *= 0.92;
@@ -909,15 +917,20 @@ function stopRecording(discard = false) {
 
 async function handleFile(file) {
   if (!file) return;
+  if (file.size > MAX_UPLOAD_BYTES) {
+    showNotice("File exceeds the 25 MB upload limit.");
+    return;
+  }
   showNotice("");
   try {
     const ab = await decode(await file.arrayBuffer());
     let mono = toMono(ab);
     const cap = Math.floor(ab.sampleRate * MAX_QUERY_SEC);
-    if (mono.length > cap) mono = mono.slice(0, cap);
+    const truncated = mono.length > cap;
+    if (truncated) mono = mono.slice(0, cap);
     stopRecording(true);
-    announce(`Loaded ${file.name}. Searching.`);
-    setAudioQuery(mono, ab.sampleRate, file.name);
+    announce(truncated ? `Loaded ${file.name}. Audio shortened to the first 20 seconds. Searching.` : `Loaded ${file.name}. Searching.`);
+    setAudioQuery(mono, ab.sampleRate, file.name, truncated);
   } catch (e) {
     showNotice(`Couldn't read "${file.name}" as audio. Try a WAV, MP3, FLAC, OGG or M4A file.`);
   }
@@ -1151,7 +1164,7 @@ function renderPlan() {
   const plan = p.plan;
   const seg = (label, list, sep) => (list.length ? [el("span", { class: "dim" }, label + " "), list.join(sep)] : null);
   const segs = [seg("Searched for:", plan.captions, "; "), seg("keywords:", plan.keywords, ", "), seg("excluding:", plan.negative, ", ")].filter(Boolean);
-  box.replaceChildren(
+  const children = [
     el("p", { class: "t-plan-text" }, segs.flatMap((s, i) => (i ? [" · ", ...s] : s))),
     el("div", { class: "t-plan-meta" },
       el("span", { class: "note" }, `${planSource(p)} · ${fmt(p.ms, 0)} ms${p.cached ? " · cached" : ""}`),
@@ -1159,7 +1172,9 @@ function renderPlan() {
         type: "button", class: "btn ghost small", id: "t-edit-btn", "aria-label": "Edit the search plan",
         onclick: () => { S.tedit = true; renderPlan(); $("#te-cap").focus(); },
       }, "Edit")),
-    p.error ? el("p", { class: "note t-plan-err" }, `The language model wasn't used: ${sentence(p.error)}`) : null);
+  ];
+  if (p.error) children.push(el("p", { class: "note t-plan-err" }, `The language model wasn't used: ${sentence(p.error)}`));
+  box.replaceChildren(...children);
 }
 function planEditor(p) {
   const plan = p.plan;
@@ -1187,6 +1202,7 @@ function planEditor(p) {
 function renderEmpty() {
   const box = $("#r-empty");
   box.hidden = false;
+  $("#r-legend").hidden = true;
   $("#r-list").replaceChildren();
   $("#r-sum").textContent = "";
   const lib = currentLib();
@@ -1225,17 +1241,20 @@ function renderResults() {
   const r = S.results;
   if (!r) return renderEmpty();
   $("#r-empty").hidden = true;
+  $("#r-legend").hidden = !r.results.length;
   const folders = r.folders ? r.folders.length : 0;
   const sum = $("#r-sum");
   sum.replaceChildren(
-    el("b", { class: "num" }, String(r.results.length)), ` of ${plural(r.searched, "file")} in ${r.library}`,
-    folders > 1 ? `, ${folders} folders` : "",
-    el("span", { class: "ms", title: stageTitle(r.timings) }, `, ${r.ms < 1 ? "under 1" : fmt(r.ms, 0)} ms`),
-    ...(r.stage ? [`, “${r.query}”, `, el("span", { class: "stage " + r.stage }, r.stage === "refined" ? `refined by ${planBy(r.plan)}` : "instant")]
+    el("b", { class: "num" }, r.results.length ? `Top ${plural(r.results.length, "result")}` : "No results"),
+    ` · ${plural(r.searched, "file")} searched`,
+    el("span", { class: "ms", title: stageTitle(r.timings) }, ` · ${r.ms < 1 ? "under 1" : fmt(r.ms, 0)} ms`),
+    ` · ${r.library}`,
+    folders > 1 ? ` · ${plural(folders, "folder")}` : "",
+    ...(r.stage ? [` · “${r.query}”`, el("span", { class: "stage " + r.stage }, ` · ${r.stage === "refined" ? `refined by ${planBy(r.plan)}` : "instant"}`)]
       : [r.text && r.text_ignored ? el("span", { class: "hint-ignored", title: sentence(r.text_ignored) },
-        `, hint ignored: text model ${hintState()}`)
-        : r.text ? el("span", {}, `, hint “${r.text}”`) : "",
-      `, ${shortModel(r.model_label || modelLabel(r.model))}`]));
+        ` · hint ignored: text model ${hintState()}`)
+        : r.text ? el("span", {}, ` · hint “${r.text}”`) : "",
+      ` · ${shortModel(r.model_label || modelLabel(r.model))}`]));
   const list = $("#r-list");
   if (!r.results.length) {
     list.replaceChildren(el("li", { class: "r-foot" }, r.stage ? "No matches in this library. Try other words, or describe the sound itself."
@@ -1245,7 +1264,7 @@ function renderResults() {
   const scores = r.results.map((x) => x.score);
   const lo = Math.min(...scores), hi = Math.max(...scores);
   const rows = r.results.map((h, i) => resultRow(h, i, r.library, hi > lo ? (h.score - lo) / (hi - lo) : 1));
-  list.replaceChildren(...rows, el("li", { class: "r-foot", "aria-hidden": "true" }, "Drag a row into your editor. Preview plays the first 5 seconds."));
+  list.replaceChildren(...rows, el("li", { class: "r-foot", "aria-hidden": "true" }, "SFX preview plays the first 5 seconds."));
   syncSel(false);
   syncPlay();
 }
