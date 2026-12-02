@@ -14,6 +14,8 @@ from vocalocate_pipeline.sync import SyncResult
 
 from test_recipe import _qvim_dev_dir, _vis_dir
 from vocalocate_demo import promote as P
+from vocalocate_demo import release
+from vocalocate_demo.names import APP_MODELS
 from vocalocate_demo import train as T
 from vocalocate_demo.model import DualEncoder
 
@@ -55,10 +57,12 @@ def test_passing_model_is_promoted_with_card_and_tuned_alpha(lake, tmp_path, cap
     assert card["fusion"]["tuned"] and card["fusion"]["source"] == "vis"
     fusion = json.loads((target / "fusion.json").read_text(encoding="utf-8"))
     assert fusion["alpha"] == {"shared": card["fusion"]["alpha"]} and fusion["clap"] == "clap:fake"
+    assert fusion["checkpoints"] == {"shared": card["checkpoint"]["sha256"]}
     assert json.loads((record / "model_card.json").read_text(encoding="utf-8")) == card
 
     # Promoting the same model again is a tie with the promoted one (it replaces it); other α entries survive.
     fusion["alpha"]["baseline"] = 0.3
+    fusion["checkpoints"]["shared"] = "f" * 64  # bound to an earlier shared.pt: the new hash replaces it
     (target / "fusion.json").write_text(json.dumps(fusion), encoding="utf-8")
     assert P.main(_args(lake, ckpt, target, "--threshold", "0")) == 0
     card2 = json.loads((target / "model_card.json").read_text(encoding="utf-8"))
@@ -66,6 +70,8 @@ def test_passing_model_is_promoted_with_card_and_tuned_alpha(lake, tmp_path, cap
     fusion2 = json.loads((target / "fusion.json").read_text(encoding="utf-8"))
     assert fusion2["alpha"] == {"shared": 0.5, "baseline": 0.3} and fusion2["clap"] == "clap:fake"
     assert "no --alpha-source" in fusion2["notes"]["shared"]
+    assert fusion2["checkpoints"] == {"shared": card2["checkpoint"]["sha256"]}
+    assert release.describe(target, APP_MODELS)["fusion"]["alpha"] == {"shared": 0.5}  # the app accepts it
 
 
 def test_failing_model_is_recorded_but_not_copied(lake, tmp_path, capsys):

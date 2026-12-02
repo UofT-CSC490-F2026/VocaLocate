@@ -90,9 +90,31 @@ cached embeddings, installed models), `settings.json` (libraries, preferred mode
 **First run** is a two-step setup screen:
 
 1. *Import models*: pick a folder of model files, a `.pt` per model plus `fusion.json`, for example a
-   run's `lake/models/vis`. They are copied into the data dir.
+   run's `lake/models/vis`. They are installed as a versioned release (below).
 2. *Add your sound folder*: pick the folder to search. Indexing runs in the background and search
    works as soon as the first model's index is ready.
+
+**Model releases.** Training (`train`, `recipe`) and `recipe-text` write a `manifest.json` beside the
+checkpoints: the SHA-256 of every `.pt` and of `fusion.json`, each model's label, seed, preprocessing and
+best validation MRR, the α and CLAP model used for fusion, and where the run came from (source, seed,
+code commit). `fusion.json` also names the hash of each checkpoint its α was tuned on. An import:
+
+- checks every file against the folder's manifest (a file edited afterwards is refused);
+- loads each checkpoint with `torch.load(weights_only=True)`, which refuses pickled code (the app and
+  `release` use it; training and benchmark commands still load trusted local files the old way);
+- refuses a `fusion.json` that was tuned on different checkpoints;
+- installs the folder as one release, exactly as it is: an old `fusion.json` never outlives its models;
+- keeps the last five releases under `lake/models/installed/releases/` for rollback.
+
+```
+vocalocate-demo release lake/models/vimsketch/recipe-492            # check a folder before importing it
+vocalocate-demo release lake/models/vimsketch/recipe-492 --write    # (re)write its manifest
+curl -X POST -H "Content-Type: application/json" -d "{}" http://127.0.0.1:8765/api/models/rollback
+```
+
+Library embeddings are cached under the model's label plus its checkpoint hash. A retrained model that
+kept its label is therefore re-embedded, and a rollback finds its embeddings still cached. Upgrading to
+this version re-embeds each library once.
 
 **Later launches** restore the saved libraries from the cached index straight away and rescan them in
 the background (incremental: only new or changed files are embedded). A folder that is missing, such
@@ -872,7 +894,7 @@ All on the same pipeline, the same cleaned queries and the same test sets:
   EVAL, published, not released).
 - **Text hints:** the fusion weight α was tuned only for the round 2 (Vocal Imitation Set) models.
   A recipe folder has no `fusion.json`, so the app uses α = 0.5 until `recipe-text` is run for
-  the VimSketch models.
+  the VimSketch models; `recipe-text` now writes a `fusion.json` bound to those checkpoints.
 
 **The rule as a gate.** `vocalocate-promote` (or `python -m vocalocate_demo.promote`) applies this
 rule before a model reaches the app. It refuses a checkpoint selected on the benchmark
