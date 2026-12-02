@@ -250,6 +250,11 @@ function scanText(l) {
   const n = (l.folders || []).reduce((a, f) => a + (f.files || 0), 0);
   return l.state === "scanning" && n ? `Scanning ${plural(n, "file")}…` : null;
 }
+// A first index publishes the clips embedded so far (progressive indexing): say how much a search covers.
+function partialText(l) {
+  const s = l.searchable;
+  return s ? `Searching ${num(s.clips)} of ${plural(s.total, "clip")} — indexing continues.` : null;
+}
 function audioUrl(lib, id) { return `/api/audio/${encodeURIComponent(lib)}/${id}`; }
 
 // ---------------------------------------------------------------- top-level render
@@ -503,7 +508,7 @@ function renderStrip() {
   if (pct == null) bar.removeAttribute("aria-valuenow"); else { bar.setAttribute("aria-valuenow", String(Math.round(pct))); bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "100"); }
   const ready = l.models_ready && l.models_ready.length;
   const what = p && p.total ? `${num(p.done)} of ${plural(p.total, "file")}` : ((scanText(l) || "").replace(/…$/, "") || (l.message ? sentence(l.message).replace(/\.$/, "") : "Scanning"));
-  $("#strip-text").textContent = `Indexing ${l.name}: ${what}.` + (ready ? " Search is already on." : "") +
+  $("#strip-text").textContent = `Indexing ${l.name}: ${what}.` + (partialText(l) ? " " + partialText(l) : ready ? " Search is already on." : "") +
     (busy.length > 1 ? ` (${busy.length - 1} more queued)` : "");
 }
 
@@ -1388,7 +1393,7 @@ function renderLibs() {
     let stateText;
     if (l.state === "error") stateText = sentence(l.message || "Indexing failed");
     else if (busy) stateText = (p && p.total ? `Indexing ${num(p.done)} of ${plural(p.total, "file")}` : scanText(l) || sentence(l.message || "Indexing").replace(/\.$/, "")) +
-      (l.models_ready && l.models_ready.length ? ". Searchable now." : "");
+      (partialText(l) ? ". " + partialText(l) : l.models_ready && l.models_ready.length ? ". Searchable now." : "");
     else stateText = l.files != null ? `${plural(l.files, "file")}, ready` : "Ready";
     const confirming = S.confirmRemove === l.name;
     const acts = [el("button", {

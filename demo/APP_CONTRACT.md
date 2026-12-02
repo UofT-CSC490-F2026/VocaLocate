@@ -59,8 +59,15 @@ Existing routes keep their shapes (tests depend on them):
   `settings` ({"model", "text", "autostart", "autostart_supported"}),
   `home` (data dir path or null), `version`.
   Each library in `libraries` also gets `progress` ({"done", "total"} while embedding new clips, else
-  null; the scan phase has no per-file progress: `state` "scanning" + `folders[].files` counts) and
-  `saved` (bool).
+  null; the scan phase has no per-file progress: `state` "scanning" + `folders[].files` counts),
+  `saved` (bool) and `searchable` (progressive indexing: {"clips", "total"} while a library's FIRST
+  index is still embedding and its first model already searches the `clips` path-ordered clips embedded
+  so far, out of `total`; else null). Partial indexes are published after each 256-clip embedding chunk,
+  only while the library has no complete index (a re-index keeps searching the previous one); they show
+  in `models_ready`, while `files` stays null until a complete index exists. Result ids are positions,
+  so ids from a partial search name the same files once the full index replaces it. A text hint on a
+  partial index is ignored (`text_ignored`) and `/api/text-search` matches file names only (`note`): the
+  CLAP audio matrix is built once, for the final index.
 - `GET  /api/libraries/<name>` → as before.
 - `GET  /api/audio/<library>/<id>` → as before (only indexed files).
 - `GET  /api/example/<id>` → as before.

@@ -58,6 +58,7 @@ class _Features:
         return np.load(self.paths[clip_id]).astype(np.float32)
 
 
+EMBED_CHUNK = 256  # clips embedded (and progress-reported, and progressively published) per step
 TEXT_CACHE_SIZE = 1024  # hint strings whose CLAP text embedding is kept per scorer
 
 
@@ -77,6 +78,9 @@ class LibraryIndex:
     projects: list[str | None]
     vectors: np.ndarray
     n_embedded: int  # how many clips were embedded now (the rest came from the cache)
+    # Set on a progressive (first-index) partial: the library's clip count, of which this index holds a
+    # path-ordered prefix. None for a complete index. Partials never get a CLAP matrix (see app.py).
+    total: int | None = field(default=None, compare=False)
     # Each score vector follows this index's clip order, including during re-indexing.
     text_score_cache: dict[str, np.ndarray] = field(default_factory=dict, init=False, repr=False, compare=False)
     # CLAP audio matrix for text hints, built at index time (AppState.warm_text) or by the first hint.
@@ -97,12 +101,17 @@ def index_library(
     scan: bool = True,
     lock=None,
     progress=None,
+    publish=None,
 ) -> LibraryIndex:
     """Scan (optional), then embed every library clip, reusing cached embeddings.
 
     `lock` (a context manager) guards every warehouse access: the library flow then runs with
     load=False and the warehouse is rebuilt under the lock, so concurrent readers never race the
     rebuild. `progress(done, total)` is called while new clips are embedded.
+
+    `publish(partial)` (progressive indexing) is called after each embedded chunk with a LibraryIndex
+    over the longest path-ordered prefix of the library whose vectors are known so far (`total` set),
+    whenever that prefix grew. Ids are positions in that order, so they stay valid in the final index.
     """
     guard = lock if lock is not None else nullcontext()
     if scan:
@@ -119,16 +128,33 @@ def index_library(
     known = {r["clip_id"]: r["vector"] for r in cached.to_pylist()} if cached is not None else {}
 
     clip_ids = list(dict.fromkeys(r[0] for r in rows))
+    first_path = {}
+    for cid, path, project, _ in rows:
+        first_path.setdefault(cid, (path, project))
+    paths = [first_path[c][0] for c in clip_ids]
+    projects = [first_path[c][1] for c in clip_ids]
     missing = [cid for cid in clip_ids if cid not in known]
     if missing:
         feats = _Features({r[0]: r[3] for r in rows})
-        step = 256
+        step = EMBED_CHUNK
+        ready, parts = 0, []  # clip_ids[:ready] all have vectors; parts hold them as float32 blocks
         for start in range(0, len(missing), step):
             chunk = missing[start : start + step]
             for cid, vec in zip(chunk, embed(model, feats, chunk, "sfx", tcfg)):
                 known[cid] = vec.tolist()
             if progress is not None:
                 progress(min(start + step, len(missing)), len(missing))
+            if publish is not None and start + step < len(missing):  # the last chunk: the final index follows
+                # `missing` is in path order, so each chunk covers the first clip past the prefix: it grows.
+                grown = ready
+                while clip_ids[grown] in known:  # stops before the end: a later chunk is still to come
+                    grown += 1
+                # Only the newly covered rows are converted; one concatenate per chunk.
+                parts = [np.concatenate([*parts, np.array([known[c] for c in clip_ids[ready:grown]],
+                                                           dtype=np.float32)])]
+                ready = grown
+                publish(LibraryIndex(clip_ids=clip_ids[:ready], paths=paths[:ready], projects=projects[:ready],
+                                     vectors=parts[0], n_embedded=0, total=len(clip_ids)))
     # Rewrite the part with only the clips that are still in the library.
     table = to_table(
         "embeddings",
@@ -140,13 +166,10 @@ def index_library(
     )
     lake.write("embeddings", part, table)
     vectors = np.array([known[cid] for cid in clip_ids], dtype=np.float32).reshape(len(clip_ids), -1)
-    first_path = {}
-    for cid, path, project, _ in rows:
-        first_path.setdefault(cid, (path, project))
     return LibraryIndex(
         clip_ids=clip_ids,
-        paths=[first_path[c][0] for c in clip_ids],
-        projects=[first_path[c][1] for c in clip_ids],
+        paths=paths,
+        projects=projects,
         vectors=vectors,
         n_embedded=len(missing),
     )
