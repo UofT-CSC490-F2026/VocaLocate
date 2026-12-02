@@ -1209,8 +1209,7 @@ function renderEmpty() {
       el("dt", {}, el("kbd", {}, "Space")), el("dd", {}, "Record, then stop to search"),
       S.missing.has("text-search") ? null : [el("dt", {}, "Type"), el("dd", {}, "Or describe the sound in words, above")],
       el("dt", {}, el("kbd", {}, "↑"), " ", el("kbd", {}, "↓")), el("dd", {}, "Move through matches and hear each one"),
-      el("dt", {}, el("kbd", {}, "Enter")), el("dd", {}, "Play or stop the selected match"),
-      el("dt", {}, "Drag"), el("dd", {}, "Pull a row into your editor or a folder")));
+      el("dt", {}, el("kbd", {}, "Enter")), el("dd", {}, "Play or stop the selected match")));
 }
 // Where a search's time went, from the response's per-stage `timings` (ms), for the summary's tooltip.
 function stageTitle(t) {
@@ -1245,7 +1244,7 @@ function renderResults() {
   const scores = r.results.map((x) => x.score);
   const lo = Math.min(...scores), hi = Math.max(...scores);
   const rows = r.results.map((h, i) => resultRow(h, i, r.library, hi > lo ? (h.score - lo) / (hi - lo) : 1));
-  list.replaceChildren(...rows, el("li", { class: "r-foot", "aria-hidden": "true" }, "Drag a row into your editor. Preview plays the first 5 seconds."));
+  list.replaceChildren(...rows, el("li", { class: "r-foot", "aria-hidden": "true" }, "Preview plays the first 5 seconds."));
   syncSel(false);
   syncPlay();
 }

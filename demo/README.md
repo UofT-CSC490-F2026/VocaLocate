@@ -124,7 +124,7 @@ as an unplugged drive, keeps its cached index.
 automatically. Recording always uses the operating system's default input, not a microphone picked
 in the browser's site settings; to record from another mic, make it the system default. Typing in the hint box re-ranks the results (a short delay after you stop typing)
 using the cached query embedding. Up/Down moves through the matches, Enter plays the selected one
-(5-second preview), and each result can be dragged into an editor or shown in its folder. The
+(5-second preview), and each result can be shown in its folder. The
 model (the shared model by default when it is installed; otherwise VocaLocate B, A or the baseline)
 is chosen in the settings popover (the sliders button, top right).
 

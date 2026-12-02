@@ -13,7 +13,7 @@
     significance-report  the QVIM result tables with confidence intervals, from per-query rank files
     recipe    the QVIM 2025 winning recipe on a source, one run per negative source (A, B, C, controls)
     recipe-text  the text-hint test on saved recipe models
-    app       the VocaLocate web app: index folders, record an imitation, search, preview, drag out
+    app       the VocaLocate web app: index folders, record an imitation, search, preview
     serve     the desktop app's backend, headless, from the per-user data dir (what `vocalocate` starts)
     release   check a model folder against its manifest.json (or write one) before the app imports it
     latency   time the app's search path per stage (p50/p95/p99, cold vs warm, by library size)
@@ -193,7 +193,7 @@ def _parser() -> argparse.ArgumentParser:
     fm.add_argument("--pretrained", default=TrainConfig().pretrained, help="EfficientAT model name")
     _clap_args(fm)
 
-    ap = sub.add_parser("app", help="start the VocaLocate web app (record, search, preview, drag out)")
+    ap = sub.add_parser("app", help="start the VocaLocate web app (record, search, preview)")
     ap.add_argument("--workdir", type=Path, help="a demo run folder: uses its lake, indexes its library/, offers its queries/")
     ap.add_argument("--source", default="sfx_meta", help="which trained models to use (lake/models/<source>)")
     ap.add_argument("--root", type=Path, action="append", help="library folder to index at start (repeatable)")
