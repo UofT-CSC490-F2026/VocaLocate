@@ -199,3 +199,48 @@ def test_a_failed_first_index_drops_its_partial(tmp_path, monkeypatch):
     state._index(lib)
     assert lib.state == "error" and "disk gone" in lib.message
     assert lib.indexes == {} and lib.public()["searchable"] is None
+    # A failed re-index keeps its complete indexes, in the same dict (a running warm_text checks identity).
+    lib.indexes["shared"] = done = _index("ab")
+    before = lib.indexes
+    monkeypatch.setattr(app, "index_library", lambda *a, **k: (_ for _ in ()).throw(OSError("again")))
+    state._index(lib)
+    assert lib.state == "error" and lib.indexes is before and lib.indexes == {"shared": done}
+
+
+# -- the real pipeline ---------------------------------------------------------------------------------------
+def test_real_first_index_publishes_prefixes_of_the_final_index(tmp_path, monkeypatch):
+    from test_app_state import _checkpoints, _sounds, _state as _desktop_state, _wait
+
+    monkeypatch.setattr(search, "EMBED_CHUNK", 2)
+    real, partials = app.index_library, []
+
+    def recording(*args, **kwargs):
+        if "publish" in kwargs:
+            publish = kwargs["publish"]
+
+            def spy(partial):
+                partials.append((args[5], partial))
+                publish(partial)
+
+            kwargs["publish"] = spy
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(app, "index_library", recording)
+    state = _desktop_state(tmp_path / "home")
+    state.import_models(str(_checkpoints(tmp_path / "v1", {"metadata": "m1", "retrieval": "r1"})))
+    lib = state.add_library("sfx", [str(_sounds(tmp_path / "sfx"))])
+    assert _wait(lambda: lib.state in ("ready", "error"))
+    assert lib.state == "ready", lib.message
+    assert len({v for v, _ in partials}) == 1  # the first model only
+    assert [len(p.clip_ids) for _, p in partials] == [2, 4]
+    status = lib.public()
+    assert status["files"] == 6 and status["searchable"] is None and status["models_ready"] == ["metadata", "retrieval"]
+    for name, idx in lib.indexes.items():
+        for _, p in partials:
+            n = len(p.clip_ids)
+            assert p.clip_ids == idx.clip_ids[:n] and p.paths == idx.paths[:n]
+        if state.model(name)[2] == partials[0][0]:
+            assert all(np.allclose(p.vectors, idx.vectors[: len(p.clip_ids)], atol=1e-5) for _, p in partials)
+    wav = next((tmp_path / "sfx").glob("*.wav")).read_bytes()
+    res = state.search("sfx", None, wav, "", k=3)
+    assert res["searched"] == 6 and len(res["results"]) == 3

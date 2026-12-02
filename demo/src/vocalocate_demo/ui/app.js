@@ -210,6 +210,7 @@ function applyStatus(st) {
   let refreshSearch = false, refreshText = false;
   for (const name of S.rescans) if (!st.libraries.some((lib) => lib.name === name)) S.rescans.delete(name);
   for (const lib of st.libraries) {
+    if (lib.searchable) S.rescans.add(lib.name); // results from a partial index re-run once it is complete
     if (!S.rescans.has(lib.name) || (lib.state !== "ready" && lib.state !== "error")) continue;
     if (lib.state === "ready" && lib.name === S.lib && S.query && !canSearch()) continue;
     S.rescans.delete(lib.name);

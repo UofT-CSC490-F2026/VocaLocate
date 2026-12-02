@@ -766,6 +766,25 @@ test("a first index that is partly embedded says how many clips a search covers"
   app.close();
 });
 
+test("a search on a partly embedded library re-runs once the library is ready", async () => {
+  const partial = { ...READY().libraries[0], state: "embedding", progress: { done: 512, total: 2000 }, files: null,
+    searchable: { clips: 512, total: 2000 } };
+  const app = await boot({ status: { ...READY(), libraries: [partial] }, routes: searchRoute });
+  await app.w.chooseExample(READY().examples[0]);
+  await flush();
+  const searches = () => app.calls.filter((c) => c.url === "/api/search").length;
+  assert.equal(searches(), 1);
+  assert.equal(app.ev("S.rescans.has('SFX')"), true);
+  app.ev(`applyStatus(${JSON.stringify({ ...READY(), libraries: [{ ...partial, searchable: { clips: 768, total: 2000 } }] })})`);
+  await flush();
+  assert.equal(searches(), 1); // still embedding: the same take is not re-sent on every poll
+  app.ev(`applyStatus(${JSON.stringify(READY())})`);
+  await flush();
+  assert.equal(searches(), 2);
+  assert.equal(app.ev("S.rescans.has('SFX')"), false);
+  app.close();
+});
+
 // ------------------------------------------------------------------ library drawer
 test("the drawer lists libraries and switches, rescans and removes them", async () => {
   const two = { ...READY(), libraries: [...READY().libraries, { name: "Foley", state: "ready", roots: ["E:\\Foley"], models_ready: ["m1"] }] };

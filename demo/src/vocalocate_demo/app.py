@@ -647,8 +647,11 @@ class AppState:
             except Exception as exc:  # report to the UI instead of killing the thread silently
                 log.exception("indexing %s failed", lib.name)
                 lib.progress = None
-                with self.lock:  # a failed first index must not leave a partial looking complete
-                    lib.indexes = {n: i for n, i in lib.indexes.items() if i.total is None}
+                # A failed first index must not leave a partial looking complete. Dropped in place: a failed
+                # re-index keeps the same dict, which a running warm_text checks by identity.
+                with self.lock:
+                    for n in [n for n, i in lib.indexes.items() if i.total is not None]:
+                        del lib.indexes[n]
                 lib.state, lib.message, lib.finished = "error", f"{type(exc).__name__}: {exc}", time.time()
                 return False
 
