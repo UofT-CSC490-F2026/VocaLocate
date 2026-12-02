@@ -124,6 +124,18 @@ vocalocate-demo release lake/models/vimsketch/recipe-492 --write    # (re)write 
 curl -X POST -H "Content-Type: application/json" -d "{}" http://127.0.0.1:8765/api/models/rollback
 ```
 
+**Release bundle.** `bundle` builds the ZIP the app's users download (`VocaLocate-models.zip` on the
+GitHub release) from a promoted checkpoint. The ZIP holds one `VocaLocate-models/` folder with
+`<name>.pt`, the model card, a `fusion.json` bound to the checkpoint (α 0.5 unless `--alpha` is given),
+a `manifest.json` whose provenance (source, code commit, model version) comes from the model card, and a
+README listing the files, their SHA-256 and the attribution. A `*.benchsel.pt` checkpoint, or one whose
+SHA-256 differs from the model card's, is refused; the folder is checked with `release` before it is zipped,
+and the same inputs always give the same ZIP.
+
+```
+vocalocate-demo bundle shared.pt --model-card results/promotion/model_card.json --out VocaLocate-models.zip
+```
+
 Library embeddings are cached under the model's label plus its checkpoint hash. A retrained model that
 kept its label is therefore re-embedded, and a rollback finds its embeddings still cached. Upgrading to
 this version re-embeds each library once.
