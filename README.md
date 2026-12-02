@@ -1,5 +1,9 @@
 # VocaLocate
 
+<!-- coverage-badge:start -->
+[![Coverage](https://img.shields.io/badge/coverage-100%25%20lines%20%7C%20100%25%20branches-brightgreen)](#code-coverage)
+<!-- coverage-badge:end -->
+
 VocaLocate lets a video editor or sound designer find a sound effect in their own library by
 imitating it with their voice ("pshhh", "bonk"), optionally adding a short text hint such as
 "metallic". This repository holds the CSC490 project: the data pipeline that prepares audio for
@@ -9,25 +13,39 @@ app built on top.
 ## Code coverage
 
 <!-- coverage:start -->
-| Python source | Covered lines | Total lines | Coverage |
-| --- | ---: | ---: | ---: |
-| Pipeline | 1369 | 1422 | 96.27% |
-| Demo | 1970 | 2239 | 87.99% |
-| Modal training | 0 | 84 | 0.00% |
-| **Combined** | 3339 | 3745 | **89.16%** |
+| Python source | Lines | Line coverage | Branches | Branch coverage |
+| --- | ---: | ---: | ---: | ---: |
+| Pipeline | 1444/1444 | 100.00% | 382/382 | 100.00% |
+| Demo | 3202/3202 | 100.00% | 962/962 | 100.00% |
+| Modal training | 84/84 | 100.00% | 22/22 | 100.00% |
+| **Combined** | 4730/4730 | **100.00%** | 1366/1366 | **100.00%** |
+| Search UI (JavaScript) | 1419/1422 | 99.79% | 974/1016 | 95.87% |
 
-Scope: first-party VocaLocate Python code. Frontend JavaScript coverage is unmeasured. Terraform is checked separately by the infra workflow. Vendored EfficientAT and the A3/A4 Nanochat experiments are excluded.
+Scope: first-party VocaLocate Python code, plus the search UI's JavaScript on its own row (app.js, measured with c8 under jsdom; not part of the combined total or the gate). Terraform is checked separately by the infra workflow. Vendored EfficientAT and the A3/A4 Nanochat experiments are excluded.
 <!-- coverage:end -->
 
-GitHub Actions runs both pytest suites, then combines their line coverage for
+GitHub Actions runs both pytest suites, then combines their line **and branch** coverage for
 `pipeline/vocalocate_pipeline/`, `demo/src/vocalocate_demo/`, and the Modal training
-entry point in `demo/modal/`. The report includes Python files that the tests never
-execute, so an untested script counts against the combined percentage.
+entry point in `demo/modal/`. Branch coverage counts both outcomes of every `if` and loop,
+so an `if` whose False side never runs is reported even when every line executes. The
+report includes Python files that the tests never execute, so an untested script counts
+against the combined percentage.
 
-The Python report excludes vendored EfficientAT and the separate A3/A4 Nanochat
-experiments. The search UI’s browser JavaScript is part of VocaLocate and its
-coverage is currently unmeasured. The independent [infra workflow](.github/workflows/infra.yml)
-runs `terraform validate` and `terraform test` for the project’s AWS deployment.
+The `gate` job fails the check if line or branch coverage drops below 100%. It runs as a
+separate job, so the PR comment and this table still update and show where the gap is.
+
+The search UI's JavaScript (`demo/src/vocalocate_demo/ui/app.js`) has its own row in the table:
+`demo/tests/ui/` runs the unmodified `app.js` in jsdom with fakes for the engine's HTTP API,
+Web Audio, the microphone and the clipboard, and c8 measures it (`cd demo && npm ci && npm run test:ui`).
+That row is not part of the combined total or the 100% gate.
+
+What the Python report does not cover, and why:
+
+| Excluded | Why |
+| --- | --- |
+| `demo/src/vocalocate_demo/efficientat/` | Vendored third-party code (the EfficientAT MobileNet), kept unchanged from upstream |
+| A3/A4 Nanochat experiments (`a3/`, `a4/`) | Separate course assignments with their own tests, not part of VocaLocate |
+| Terraform (`infra/`) | Not Python. The [infra workflow](.github/workflows/infra.yml) runs `terraform validate` and `terraform test` |
 
 The `code-coverage` artifact includes per-file results. Same-repository PRs get a
 coverage comment, and the Actions summary also shows the totals for fork PRs.
@@ -183,7 +201,7 @@ One line per file. Paths are relative to the folder in each heading.
 | `src/vocalocate_demo/evaluate.py` | Retrieval metrics: Recall@K, MRR, nDCG |
 | `src/vocalocate_demo/experiment.py`, `demo_flow.py` | The end-to-end experiment and the one-command demo |
 | `src/vocalocate_demo/synth.py` | A synthetic sound set with imitations, so the demo runs offline |
-| `src/vocalocate_demo/search.py`, `app.py`, `ui/` | Indexes your folders and serves the local search web app |
+| `src/vocalocate_demo/search.py`, `app.py`, `ui/` | Indexes your folders and serves the local search app; `desktop.py` is the `vocalocate` launcher (data dir, single instance, autostart) |
 | `src/vocalocate_demo/report.py`, `summarize.py` | Write results as markdown and average them over seeds |
 | `modal/recipe_app.py` | Runs every training in its own Modal GPU container, reading from and writing to S3 |
 | `configs/demo.toml`, `configs/vimsketch.toml` | Settings for the synthetic demo and the VimSketch replication |
