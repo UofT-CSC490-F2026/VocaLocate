@@ -924,7 +924,7 @@ test("the page says what inputs work and how to read the score bars", async () =
   const text = (sel) => app.$(sel).textContent.replace(/\s+/g, " ").trim();
   // Imitations: one 20 s limit for recording and files, the 10 s the model matches, and the formats.
   assert.deepEqual([...app.$("#in-guide").children].map((line) => line.textContent), [
-    "Longer audio is cut to the first 20 seconds · Upload limit: 25 MB",
+    "Maximum duration: 20 seconds · Upload limit: 25 MB",
     "Supported formats: WAV, MP3, FLAC, OGG, M4A",
     "Matching uses the first 10 seconds of cleaned audio.",
   ]);
