@@ -16,6 +16,7 @@
     app       the VocaLocate web app: index folders, record an imitation, search, preview
     serve     the desktop app's backend, headless, from the per-user data dir (what `vocalocate` starts)
     release   check a model folder against its manifest.json (or write one) before the app imports it
+    bundle    build the app's model release ZIP (VocaLocate-models/) from a promoted checkpoint
     latency   time the app's search path per stage (p50/p95/p99, cold vs warm, by library size)
 """
 
@@ -215,6 +216,16 @@ def _parser() -> argparse.ArgumentParser:
     rl.add_argument("--write", action="store_true",
                     help="(re)write manifest.json for the files there now, keeping any recorded provenance")
     rl.add_argument("--source", help="with --write and no earlier manifest: the source the models were trained on")
+
+    bu = sub.add_parser("bundle", help="build the model release ZIP (VocaLocate-models/) from a promoted checkpoint")
+    bu.add_argument("checkpoint", type=Path, help="the promoted <name>.pt (not a *.benchsel.pt)")
+    bu.add_argument("--out", type=Path, default=Path("VocaLocate-models.zip"), help="ZIP to write")
+    bu.add_argument("--model-card", type=Path,
+                    help="its model_card.json (e.g. results/promotion/model_card.json); the checkpoint must match it")
+    bu.add_argument("--name", help="app model name (default: the model card's name, else shared)")
+    bu.add_argument("--alpha", type=float, default=0.5, help="text-hint weight written to fusion.json")
+    bu.add_argument("--clap-model", help="CLAP model the alpha is for (default: the app's)")
+    bu.add_argument("--source", help="training source for the manifest (default: the model card's)")
 
     sm = sub.add_parser("summarize", help="average several runs' results.json (mean ± std over seeds)")
     sm.add_argument("runs", type=Path, nargs="+", help="workdirs or results.json files")
@@ -466,6 +477,17 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
             return 1
         print(json.dumps(summary(man), indent=2))
+    elif args.command == "bundle":
+        from .release import ReleaseError, build_bundle, summary
+
+        try:
+            man = build_bundle(args.checkpoint, args.out, model_card=args.model_card, name=args.name,
+                               alpha=args.alpha, clap=args.clap_model, source=args.source)
+        except ReleaseError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(summary(man), indent=2))
+        print(f"wrote {args.out}", file=sys.stderr)
     elif args.command == "summarize":
         from .summarize import summarize
 

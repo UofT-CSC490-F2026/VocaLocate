@@ -234,3 +234,19 @@ def test_fetch_models_checks_embedding_shapes_on_cpu(monkeypatch, capsys):
     rendered = capsys.readouterr().out
     assert "embedding (1, 2)" in rendered
     assert "text embedding (2, 2)" in rendered
+
+
+def test_bundle_cli_builds_the_release_zip_and_reports_refusals(tmp_path, capsys):
+    from test_release import _ckpt
+
+    from vocalocate_demo import release
+
+    ckpt = _ckpt(tmp_path / "shared.pt", "v1")
+    card = tmp_path / "model_card.json"
+    card.write_text(json.dumps({"name": "shared", "checkpoint": {"sha256": release.sha256(ckpt)}}), encoding="utf-8")
+    assert main(["bundle", str(ckpt), "--model-card", str(card), "--out", str(tmp_path / "m.zip")]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["models"]["shared"]["model_version"] == "v1" and out["fusion"]["alpha"] == {"shared": 0.5}
+    assert (tmp_path / "m.zip").is_file()
+    assert main(["bundle", str(ckpt), "--name", "greif", "--out", str(tmp_path / "g.zip")]) == 1
+    assert "not a model the app serves" in capsys.readouterr().err

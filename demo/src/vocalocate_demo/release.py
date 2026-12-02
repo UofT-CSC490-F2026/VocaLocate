@@ -20,7 +20,10 @@ import datetime as _dt
 import hashlib
 import json
 import logging
+import shutil
 import subprocess
+import tempfile
+import zipfile
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -28,6 +31,10 @@ log = logging.getLogger(__name__)
 MANIFEST = "manifest.json"
 FUSION = "fusion.json"
 SCHEMA = 1
+BUNDLE = "VocaLocate-models"
+MODEL_CARD = "model_card.json"
+ATTRIBUTION = ("Training data: VimSketch (CC BY 4.0, https://zenodo.org/records/2596911). "
+               "Encoder initialised from EfficientAT mn10_as (MIT).")
 
 
 class ReleaseError(ValueError):
@@ -219,3 +226,85 @@ def summary(manifest: dict) -> dict:
         if fusion else None,
         "provenance": manifest.get("provenance") or {},
     }
+
+
+def _bundle_readme(manifest: dict, card: dict | None) -> str:
+    lines = [f"# {BUNDLE}", "", f"VocaLocate model release `{manifest['release']}`. Unzip it and import the "
+             f"`{BUNDLE}` folder in the app (*Import models*), or check it first with "
+             f"`vocalocate-demo release {BUNDLE}`.", ""]
+    for name, m in manifest["models"].items():
+        mrr = "n/a" if m["val_mrr"] is None else f"{m['val_mrr']:.4f}"
+        lines.append(f"- `{name}`: model_version `{m['model_version']}`, best validation MRR {mrr}")
+    if card is not None and "mrr" in (card.get("metrics") or {}):
+        bench = (card.get("dataset") or {}).get("benchmark")
+        lines.append(f"- benchmark MRR ({bench}): {card['metrics']['mrr']:.4f}, see `{MODEL_CARD}`")
+    fusion = manifest["fusion"]
+    alpha = ", ".join(f"{n} {a}" for n, a in fusion["alpha"].items())
+    lines += ["", f"Text-hint fusion: alpha ({alpha}) with CLAP `{fusion['clap']}`.", "",
+              "| file | bytes | sha256 |", "| --- | --- | --- |"]
+    lines += [f"| {m['file']} | {m['bytes']} | `{m['sha256']}` |" for m in manifest["models"].values()]
+    lines += [f"| {FUSION} | | `{fusion['sha256']}` |", "",
+              f"`{MANIFEST}` records these hashes and the provenance; `{MODEL_CARD}` (when present) the "
+              "training recipe and the promotion gate.", "", ATTRIBUTION, ""]
+    return "\n".join(lines)
+
+
+def _zip_folder(folder: Path, out_zip: Path) -> None:
+    """Zip `folder` under its own name, with fixed timestamps and order, so the same files give the same ZIP."""
+    tmp = out_zip.with_name(f".{out_zip.name}.tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(zipfile.ZipInfo(f"{folder.name}/", date_time=(1980, 1, 1, 0, 0, 0)), b"")
+        for path in sorted(folder.iterdir()):
+            info = zipfile.ZipInfo(f"{folder.name}/{path.name}", date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
+            with open(path, "rb") as src, zf.open(info, "w") as dst:
+                shutil.copyfileobj(src, dst, 1 << 20)
+    tmp.replace(out_zip)
+
+
+def build_bundle(checkpoint: Path, out_zip: Path, *, model_card: Path | None = None, name: str | None = None,
+                 alpha: float = 0.5, clap: str | None = None, source: str | None = None) -> dict:
+    """Build the app's model release ZIP (one `VocaLocate-models/` folder) from a promoted checkpoint.
+
+    The folder holds `<name>.pt`, the model card (if given), a `fusion.json` bound to the checkpoint, a
+    `manifest.json` and a README. The model card is the promotion record: the checkpoint must be the one it
+    names (same SHA-256), and its commit, model_version and training source become the manifest's
+    provenance. Benchmark-selected checkpoints (`*.benchsel.pt`) are refused. Returns the manifest.
+    """
+    from .names import APP_MODELS
+
+    checkpoint, out_zip = Path(checkpoint), Path(out_zip)
+    if checkpoint.name.endswith(".benchsel.pt"):
+        raise ReleaseError(f"{checkpoint} kept the epoch that scored best on the benchmark; release the "
+                           "checkpoint chosen on validation (<name>.pt)")
+    card = None
+    if model_card is not None:
+        try:
+            card = json.loads(Path(model_card).read_text(encoding="utf-8"))
+            want = card["checkpoint"]["sha256"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ReleaseError(f"{model_card} is not a model card ({type(exc).__name__}: {exc})") from exc
+        if sha256(checkpoint) != want:
+            raise ReleaseError(f"{checkpoint} is not the checkpoint {model_card} was promoted with (SHA-256 differs)")
+    name = name or (card or {}).get("name") or "shared"
+    if name not in APP_MODELS:
+        raise ReleaseError(f"{name} is not a model the app serves ({', '.join(APP_MODELS)})")
+    if clap is None:
+        from .text import DEFAULT_CLAP
+
+        clap = DEFAULT_CLAP
+    meta = card or {}
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / BUNDLE
+        folder.mkdir()
+        shutil.copyfile(checkpoint, folder / f"{name}.pt")
+        if model_card is not None:
+            shutil.copyfile(model_card, folder / MODEL_CARD)
+        write_fusion(folder, clap, {name: alpha})
+        refresh_manifest(folder, APP_MODELS, source=source or (meta.get("dataset") or {}).get("trained_on"),
+                         code_commit=meta.get("git_commit"), model_version=meta.get("model_version"))
+        man = verify(folder, APP_MODELS)
+        (folder / "README.md").write_text(_bundle_readme(man, card), encoding="utf-8")
+        out_zip.parent.mkdir(parents=True, exist_ok=True)
+        _zip_folder(folder, out_zip)
+    return man

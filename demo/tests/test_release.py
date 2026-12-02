@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -189,6 +190,77 @@ def test_cache_key():
 
 
 # -- the app: install, verify, roll back --------------------------------------------------------------------
+def _card(ckpt: Path, **extra) -> dict:
+    return {"name": "shared", "model_version": "vis-recipe-shared-492", "checkpoint": {"sha256": release.sha256(ckpt)},
+            "git_commit": "abc123", "dataset": {"trained_on": "vis", "benchmark": "qvim_dev"},
+            "metrics": {"mrr": 0.2823}, **extra}
+
+
+def _unzip(zip_path: Path, dest: Path) -> Path:
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        zf.extractall(dest)
+    assert {n.split("/")[0] for n in names} == {release.BUNDLE}
+    return dest / release.BUNDLE
+
+
+def test_build_bundle_writes_a_verified_deterministic_release_zip(tmp_path):
+    ckpt = _ckpt(tmp_path / "shared.pt", "vis-recipe-shared-492", history=[{"epoch": 1, "val_mrr": 0.31}])
+    card = tmp_path / "model_card.json"
+    card.write_text(json.dumps(_card(ckpt)), encoding="utf-8")
+    man = release.build_bundle(ckpt, tmp_path / "out" / "a.zip", model_card=card)
+    again = release.build_bundle(ckpt, tmp_path / "b.zip", model_card=card)
+    assert (tmp_path / "out" / "a.zip").read_bytes() == (tmp_path / "b.zip").read_bytes() and again == man
+    folder = _unzip(tmp_path / "out" / "a.zip", tmp_path / "x")
+    assert sorted(p.name for p in folder.iterdir()) == ["README.md", "fusion.json", "manifest.json",
+                                                        "model_card.json", "shared.pt"]
+    assert release.verify(folder, APP_MODELS) == man
+    assert man["provenance"] == {"source": "vis", "code_commit": "abc123", "model_version": "vis-recipe-shared-492"}
+    fusion = man["fusion"]
+    assert (fusion["clap"], fusion["alpha"], fusion["bound"]) == ("laion/clap-htsat-unfused", {"shared": 0.5}, True)
+    readme = (folder / "README.md").read_text(encoding="utf-8")
+    for text in (man["release"], release.sha256(ckpt), man["fusion"]["sha256"], "vis-recipe-shared-492",
+                 "validation MRR 0.3100", "alpha (shared 0.5)", "benchmark MRR (qvim_dev): 0.2823",
+                 release.ATTRIBUTION):
+        assert text in readme
+
+
+def test_build_bundle_without_a_model_card(tmp_path):
+    ckpt = _ckpt(tmp_path / "anything.pt", "v-meta")
+    man = release.build_bundle(ckpt, tmp_path / "m.zip", name="metadata", alpha=0.7, clap="clap:fake", source="vis")
+    folder = _unzip(tmp_path / "m.zip", tmp_path / "x")
+    assert not (folder / "model_card.json").exists() and (folder / "metadata.pt").is_file()
+    assert man["provenance"] == {"source": "vis"} and man["fusion"]["alpha"] == {"metadata": 0.7}
+    readme = (folder / "README.md").read_text(encoding="utf-8")
+    assert "validation MRR n/a" in readme and "benchmark MRR" not in readme
+    # A card without benchmark metrics: no benchmark line, and its source is used unless one is given.
+    card = tmp_path / "card.json"
+    card.write_text(json.dumps(_card(ckpt, name="retrieval", metrics={})), encoding="utf-8")
+    man = release.build_bundle(ckpt, tmp_path / "r.zip", model_card=card, source="other")
+    assert list(man["models"]) == ["retrieval"] and man["provenance"]["source"] == "other"
+    assert "benchmark MRR" not in (_unzip(tmp_path / "r.zip", tmp_path / "y") / "README.md").read_text(encoding="utf-8")
+
+
+def test_build_bundle_refusals(tmp_path):
+    ckpt = _ckpt(tmp_path / "shared.pt", "v1")
+    bench = tmp_path / "shared.benchsel.pt"
+    bench.write_bytes(ckpt.read_bytes())
+    other = _ckpt(tmp_path / "other.pt", "v1", seed=1)
+    card = tmp_path / "card.json"
+    card.write_text(json.dumps(_card(other)), encoding="utf-8")
+    bad_card = tmp_path / "bad.json"
+    bad_card.write_text("[1]", encoding="utf-8")
+    with pytest.raises(release.ReleaseError, match="scored best on the benchmark"):
+        release.build_bundle(bench, tmp_path / "o.zip")
+    with pytest.raises(release.ReleaseError, match="SHA-256 differs"):
+        release.build_bundle(ckpt, tmp_path / "o.zip", model_card=card)
+    with pytest.raises(release.ReleaseError, match="not a model card"):
+        release.build_bundle(ckpt, tmp_path / "o.zip", model_card=bad_card)
+    with pytest.raises(release.ReleaseError, match="not a model the app serves"):
+        release.build_bundle(ckpt, tmp_path / "o.zip", name="greif")
+    assert not (tmp_path / "o.zip").exists()
+
+
 def test_import_installs_an_immutable_release(tmp_path, monkeypatch):
     state = _state(tmp_path / "home")
     monkeypatch.setattr(state, "_queue_index", lambda lib: None)
