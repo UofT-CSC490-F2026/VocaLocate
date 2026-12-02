@@ -516,13 +516,17 @@ test("recording without AudioWorklet uses a ScriptProcessor; short takes are ref
   app.close();
 });
 
-test("recording stops by itself after 15 seconds and trims a long history", async () => {
+test("recording stops by itself after 20 seconds and trims a long history", async () => {
   const app = await boot({ routes: searchRoute });
+  assert.equal(app.ev("MAX_QUERY_SEC"), 20);
   await app.w.startRecording();
   app.ev("S.rec.cols = Array.from({ length: 4001 }, () => [0, 0])");
   feed(app, new Float32Array(16000));
   assert.ok(app.ev("S.rec.cols.length") <= 4000);
-  app.ev("S.rec.t0 -= 20000");
+  app.ev("S.rec.t0 -= 17000"); // 17 s in: still recording
+  await wait(60);
+  assert.notEqual(app.ev("S.rec"), null);
+  app.ev("S.rec.t0 -= 4000"); // past 20 s: stops and searches
   await wait(60);
   assert.equal(app.ev("S.rec"), null);
   app.close();
@@ -711,7 +715,7 @@ test("Space is left alone in text fields, overlays and focused controls", async 
 test("loading or dropping an audio file searches with it", async () => {
   const app = await boot({ routes: searchRoute, options: { decoded: audioBuffer(1, 400, 10) } });
   await app.w.handleFile(file());
-  assert.equal(app.ev("S.query.samples.length"), 300); // capped at 30 s
+  assert.equal(app.ev("S.query.samples.length"), 200); // capped at 20 s, like a recording
   assert.equal(app.ev("S.query.label"), "boom.wav");
   await app.w.handleFile(null);
   // The file input and window drops feed the same path.
@@ -738,7 +742,7 @@ test("loading or dropping an audio file searches with it", async () => {
 test("an unreadable file shows an error, and a failed example download keeps the query", async () => {
   const app = await boot({ routes: { "GET /api/example/7": { status: 404 } }, options: { decodeFails: true } });
   await app.w.handleFile(file("bad.txt"));
-  assert.match(app.$("#notice").textContent, /Couldn't read "bad\.txt"/);
+  assert.match(app.$("#notice").textContent, /Couldn't read "bad\.txt" as audio\. Try a WAV, MP3, FLAC, OGG or M4A file\./);
   await app.w.chooseExample({ id: 7, name: "dog.wav" });
   assert.equal(app.ev("S.query.samples"), null);
   app.set("GET /api/example/7", { status: 200, body: {} });
@@ -1418,3 +1422,25 @@ test("a sentence-long voice hint is shortened by the engine and the UI says so",
   assert.equal(rw.hidden, true);
   app.close();
 });
+
+// ------------------------------------------------------------------ input guidance and the score note
+test("the page says what inputs work and how to read the score bars", async () => {
+  const app = await boot({ routes: searchRoute });
+  const text = (sel) => app.$(sel).textContent.replace(/\s+/g, " ").trim();
+  // Imitations: one 20 s limit for recording and files, the 10 s the model matches, and the formats.
+  assert.match(text("#in-guide"), /^Up to 20 s; the first 10 s of sound are used for matching\. Files: WAV, MP3, FLAC, OGG, M4A/);
+  assert.equal(app.$("#pad").getAttribute("aria-describedby"), "pad-hint in-guide");
+  // Text: short works best, long text is cut off.
+  assert.match(app.$("#hint").title, /few words work best.*cut off/);
+  assert.match(app.$("#tq").title, /short description works best.*cut off/);
+  // Libraries: the indexed formats and that other files are skipped.
+  assert.match(text("#lib-guide"), /WAV, FLAC, AIFF, OGG and MP3 files; other files are skipped/);
+  // Results: the bar is relative to this list; the tooltip still carries the score's parts.
+  assert.match(text("#r-legend"), /^Bars are relative to these results/);
+  app.$("#hint").value = "bark";
+  await app.w.handleFile(file());
+  await flush();
+  assert.ok(app.$("#r-list .score").title.length > 0);
+  app.close();
+});
+

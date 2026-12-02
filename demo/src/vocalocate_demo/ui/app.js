@@ -3,7 +3,9 @@
 "use strict";
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const MAX_REC_SEC = 15;
+// Longest imitation, recorded or loaded from a file. The server keeps 20 s after trimming silence, and the
+// voice model matches the first 10 s of sound.
+const MAX_QUERY_SEC = 20;
 const PREVIEW_SEC = 5;
 const HINT_DEBOUNCE_MS = 300;
 const TEXT_DEBOUNCE_MS = 200;
@@ -870,7 +872,7 @@ async function beginRecording() {
     pad.style.setProperty("--lvl", Math.min(1, rec.level * 5).toFixed(3));
     rec.level *= 0.92;
     drawPad();
-    if (sec >= MAX_REC_SEC) return stopRecording();
+    if (sec >= MAX_QUERY_SEC) return stopRecording();
     rec.raf = requestAnimationFrame(tick);
   };
   tick();
@@ -905,13 +907,13 @@ async function handleFile(file) {
   try {
     const ab = await decode(await file.arrayBuffer());
     let mono = toMono(ab);
-    const cap = Math.floor(ab.sampleRate * 30);
+    const cap = Math.floor(ab.sampleRate * MAX_QUERY_SEC);
     if (mono.length > cap) mono = mono.slice(0, cap);
     stopRecording(true);
     announce(`Loaded ${file.name}. Searching.`);
     setAudioQuery(mono, ab.sampleRate, file.name);
   } catch (e) {
-    showNotice(`Couldn't read "${file.name}" as audio. Try a WAV, MP3, FLAC or OGG file.`);
+    showNotice(`Couldn't read "${file.name}" as audio. Try a WAV, MP3, FLAC, OGG or M4A file.`);
   }
 }
 async function chooseExample(ex) {

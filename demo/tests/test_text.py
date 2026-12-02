@@ -106,3 +106,39 @@ def test_clap_uses_an_explicit_device_without_probing_cuda(monkeypatch):
     assert scorer.device == torch.device("cpu")
     model.to.assert_called_once_with(torch.device("cpu"))
     probe.assert_not_called()
+
+
+def test_clap_truncates_a_long_hint_to_the_text_encoders_limit(monkeypatch):
+    """A hint longer than the text encoder's position table is cut to the tokenizer's limit, not passed whole."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    limit = 4
+
+    def tokenize(prompts, padding, truncation, max_length, return_tensors):
+        ids = [list(range(1, len(p.split()) + 1)) for p in prompts]
+        if truncation:
+            ids = [row[:max_length] for row in ids]
+        width = max(len(row) for row in ids)
+        return TokenBatch(input_ids=torch.tensor([row + [0] * (width - len(row)) for row in ids], dtype=torch.float32))
+
+    tokenizer = Mock(side_effect=tokenize, model_max_length=limit)
+
+    def text_features(input_ids):
+        if input_ids.shape[1] > limit:  # what a real RoBERTa does past its position embeddings
+            raise IndexError("index out of range in self")
+        return input_ids[:, :1] + 1.0
+
+    model = Mock()
+    model.to.return_value.eval.return_value = model
+    model.get_text_features.side_effect = text_features
+    transformers = SimpleNamespace(AutoTokenizer=Mock(), ClapFeatureExtractor=Mock(), ClapModel=Mock())
+    transformers.AutoTokenizer.from_pretrained.return_value = tokenizer
+    transformers.ClapModel.from_pretrained.return_value = model
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+
+    scorer = ClapScorer(model_name="fixture-clap")
+    out = scorer.embed_text(["metallic " * 5000, "short"])
+
+    assert out.shape == (2, 1)
+    np.testing.assert_allclose(np.linalg.norm(out, axis=1), 1.0, atol=1e-6)
+    assert tokenizer.call_args.kwargs["truncation"] is True
+    assert tokenizer.call_args.kwargs["max_length"] == limit
