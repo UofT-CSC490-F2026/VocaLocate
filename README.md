@@ -27,10 +27,10 @@ app built on top.
 | Python source | Lines | Line coverage | Branches | Branch coverage |
 | --- | ---: | ---: | ---: | ---: |
 | Pipeline | 1444/1444 | 100.00% | 382/382 | 100.00% |
-| Demo | 5327/5327 | 100.00% | 1678/1678 | 100.00% |
+| Demo | 5356/5356 | 100.00% | 1694/1694 | 100.00% |
 | Modal training | 84/84 | 100.00% | 22/22 | 100.00% |
-| **Combined** | 6855/6855 | **100.00%** | 2082/2082 | **100.00%** |
-| Search UI (JavaScript) | 1626/1629 | 99.82% | 1122/1163 | 96.47% |
+| **Combined** | 6884/6884 | **100.00%** | 2098/2098 | **100.00%** |
+| Search UI (JavaScript) | 1634/1637 | 99.82% | 1144/1178 | 97.11% |
 
 Scope: first-party VocaLocate Python code, plus the search UI's JavaScript on its own row (app.js, measured with c8 under jsdom; not part of the combined total or the gate). Terraform is checked separately by the infra workflow. Vendored EfficientAT and the A3/A4 Nanochat experiments are excluded.
 <!-- coverage:end -->
